@@ -59,4 +59,4 @@ networks:
     external: true
 ```
 
-See `selfhost-recipes/readme.md` for the global Docker Compose standard.
+See the root `README.MD` for the global Docker Compose standard.
