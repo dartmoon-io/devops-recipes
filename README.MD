@@ -10,12 +10,43 @@ Enjoy!
 - [`tools/`](tools/): host scripts (backups, disk quotas, VPN) that run outside Portainer.
 
 ## Important
-Do not log in as root and do not run public services as root. Create a dedicated admin user with sudo:
+Do not log in as root and do not run public services as root. Create a dedicated admin user `ubuntu` with no password (login with SSH keys only) and passwordless sudo. Run these commands from the provider console or the first root/admin session, and keep that session open until the checks pass.
+
+1. Create the user without a password (SSH key login still works; press Enter at the name prompts). On cloud images where `ubuntu` already exists, skip `adduser` and lock its password with `sudo passwd -l ubuntu`:
 
 ```bash
-sudo adduser ubuntu
+sudo adduser --disabled-password ubuntu
 sudo usermod -aG sudo ubuntu
 ```
+
+2. Install your SSH public key (`ssh-copy-id` cannot be used: it needs password login). Paste your public key (the `.pub` file), or copy root's keys if the provider installed them there (`sudo cp /root/.ssh/authorized_keys /home/ubuntu/.ssh/authorized_keys` instead of `nano`):
+
+```bash
+sudo install -d -m 700 -o ubuntu -g ubuntu /home/ubuntu/.ssh
+sudo nano /home/ubuntu/.ssh/authorized_keys
+sudo chown ubuntu:ubuntu /home/ubuntu/.ssh/authorized_keys
+sudo chmod 600 /home/ubuntu/.ssh/authorized_keys
+```
+
+3. Allow sudo without password. The rule is validated with `visudo` before it is installed: a syntax error in `/etc/sudoers.d/` breaks `sudo` for everyone. The file name must not contain dots:
+
+```bash
+echo 'ubuntu ALL=(ALL) NOPASSWD:ALL' > /tmp/90-ubuntu
+sudo visudo -cf /tmp/90-ubuntu && sudo install -m 0440 -o root -g root /tmp/90-ubuntu /etc/sudoers.d/90-ubuntu
+rm /tmp/90-ubuntu
+```
+
+4. From a **second terminal**, check before closing the first session:
+
+```bash
+ssh ubuntu@<server>
+sudo -n true && echo "passwordless sudo OK"
+sudo passwd -S ubuntu   # second field must be L (locked) or NP (no password)
+```
+
+Rollback: from the open session, set a password first (`sudo passwd ubuntu`), then `sudo rm /etc/sudoers.d/90-ubuntu`. Removing the rule while the user has no password leaves `ubuntu` without sudo.
+
+With passwordless sudo, whoever holds the SSH private key is root on the host: protect the key with a passphrase, or better, use a hardware-backed key (`ssh-keygen -t ed25519-sk`). Apply [SSH hardening](#ssh-hardening) right after.
 
 Do not add users to the `docker` group: access to the Docker socket is equivalent to passwordless root on the host. Use `sudo docker ...` instead. For the same reason, every container that mounts `/var/run/docker.sock` (Portainer, Portainer Agent, the Traefik socket proxy) is root-equivalent: keep that list short and justify every addition.
 
@@ -278,8 +309,8 @@ The queue only covers temporary outages. A wrong password or a blocked sender al
 Key-only authentication, no root login. Brute force against SSH keys is not practical, so this (plus the `ufw limit` rule below) makes fail2ban unnecessary for SSH.
 
 Prerequisites (do not skip, or you can lock yourself out):
-- Your public key is in `~/.ssh/authorized_keys` of the admin user (`ssh-copy-id ubuntu@<server>`), and logging in with it works.
-- `sudo` works for that user.
+- Your public key is in `~/.ssh/authorized_keys` of the admin user (see [Important](#important)), and logging in with it works.
+- `sudo -n true` works for that user (passwordless sudo).
 - Keep the current SSH session open until the new configuration is tested from a second terminal.
 
 1. Create `/etc/ssh/sshd_config.d/00-hardening.conf`. The main `sshd_config` includes this directory first and sshd keeps the first value it reads for each option, so the `00-` prefix wins over drop-ins added by cloud images (for example `50-cloud-init.conf` with `PasswordAuthentication yes`):
