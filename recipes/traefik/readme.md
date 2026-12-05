@@ -14,7 +14,7 @@ docker network create traefik
 - `TRUSTED_IPS` (default is the Cloudflare IP ranges; change it if you use another CDN or none)
 - `IP_WHITELIST` (optional, only used by the commented `ipallowlist` labels)
 
-Existing deployments: `TRAEFIK_LOG_LEVEL` was removed (hardcoded to `INFO`); the stack now has a healthcheck based on the ping endpoint.
+Existing deployments: `TRAEFIK_LOG_LEVEL` was removed (hardcoded to `INFO`); the stack now has a healthcheck based on the ping endpoint. `TRAEFIK_DASHBOARD_AUTH` is now enforced: the stack refuses to deploy if it is empty. See [Security](#security) for the socket proxy and the security headers added to the stack.
 
 3. Deploy stack via Portainer.
 
@@ -22,6 +22,18 @@ Existing deployments: `TRAEFIK_LOG_LEVEL` was removed (hardcoded to `INFO`); the
 - HTTP redirects to HTTPS
 - certificate issuance works
 - dashboard is reachable only at `https://<TRAEFIK_DASHBOARD_HOST>` with auth
+
+## Security
+- **Docker socket proxy**: Traefik is the only container exposed to the Internet, so it no longer mounts `/var/run/docker.sock` (a `:ro` mount does not limit the Docker API: with it, a Traefik compromise is root on the host). It reads the Docker API through the `socket-proxy` service, which allows only `GET` requests on containers, events, version and ping, on an `internal` network reachable only by Traefik. It is a real reduction of the attack surface (no container creation, no exec, no bind mounts of the host), not a full isolation: `GET /containers/{id}/json` still returns the environment variables of every container, so a compromised Traefik can read the secrets of every stack.
+- **Security headers**: every router on `websecure` gets the `security-headers` middleware (HSTS for one year, `X-Content-Type-Options: nosniff`) through the entrypoint. The middleware is defined in the labels of the Traefik container, which carries `traefik.docker.allownonrunning=true`: without it Traefik ignores its own labels until its healthcheck is `healthy`, and every HTTPS router fails with `middleware "security-headers@docker" does not exist`. Keep that label if you edit the compose. HSTS is sent without `includeSubDomains`/`preload`, so other subdomains of your zone that are not served by this host are not affected. Once a browser has seen HSTS for a host, it refuses plain HTTP and certificate errors for it for a year: keep certificates valid.
+- **TLS**: Traefik's default TLS options (TLS 1.2 minimum) are used; no change needed.
+- **`ipallowlist` behind Cloudflare**: by default the middleware matches the TCP source address, which is the Cloudflare edge, not the client. Add `ipstrategy.depth=1` (commented in the compose) so it uses the client IP from `X-Forwarded-For`, which Traefik accepts only from `TRUSTED_IPS`.
+- **Origin exposure**: with a CDN in front, also consider allowing `80`/`443` only from the CDN ranges in UFW, so the origin cannot be reached directly (bypassing the CDN's protections).
+
+### Deploying the socket proxy on an existing stack
+1. Update the stack in Portainer with the new compose (it creates the `socket-proxy` container and network, and recreates Traefik: every site is unavailable while Traefik restarts, usually a few seconds; do it in a quiet window).
+2. Check: `docker logs <traefik-container> 2>&1 | grep -i -E 'provider|middleware|error'` shows no Docker provider or missing-middleware errors, `curl -sI https://<any-site>` answers and contains `strict-transport-security`, and every site still loads.
+3. Rollback: redeploy the previous compose (raw socket mount, no `--providers.docker.endpoint`).
 
 ## Standard labels pattern (copy/paste)
 Use this pattern for every web-exposed service:

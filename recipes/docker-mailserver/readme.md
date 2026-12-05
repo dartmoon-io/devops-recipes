@@ -29,3 +29,8 @@ Breaking changes (v16 and v17):
 - `dovecot-fts-xapian` removed (use Flatcurve; indexes cannot be reused).
 - LDAP: `LDAP_QUERY_FILTER_{USER,GROUP,ALIAS,DOMAIN}` renamed to `POSTFIX_{USERS,GROUPS,ALIASES,DOMAINS}_QUERY_FILTER`, no default query filters anymore.
 - The compose healthcheck override was removed (the image provides one).
+
+## Security
+- Firewall (UFW + DOCKER-USER, rules match the container port): allow the published ports explicitly: `sudo ufw allow 25/tcp`, `465/tcp`, `587/tcp`, `993/tcp` and `143/tcp` (only if kept). Port `143` (STARTTLS IMAP) can be removed from `ports:` if no client uses it (Roundcube uses 993).
+- Brute force protection: DMS fail2ban (`ENABLE_FAIL2BAN=1` plus `cap_add: NET_ADMIN`, see the commented block in the compose) is available but not enabled. Trade-off: it needs an extra capability on the container and, behind Docker NAT, it must see real client IPs.
+- The container reads Traefik's whole `acme.json`, which holds the private keys of all certificates (official DMS approach). To limit the blast radius consider dumping only the mail certificate (for example with `traefik-certs-dumper`) and mounting that instead.

@@ -25,6 +25,7 @@
 #
 
 set -euo pipefail
+umask 027
 
 CONF_DIR="/etc/hosting"
 LOG_FILE="${CONF_DIR}/hosting.log"
@@ -75,6 +76,36 @@ log_quota_change() {
   ensure_log_perms
 }
 
+# Username validation (POSIX-style names); must pass before any path is built
+# from a user name.
+validate_username() {
+  [[ "${1:-}" =~ ^[A-Za-z_][A-Za-z0-9_.-]{0,31}$ ]]
+}
+
+# Look up a user in the account databases.
+# Returns: 0 = exists, 1 = definitely does not exist (getent exit code 2),
+#          2 = lookup failed for another reason (do not trust: skip on doubt)
+user_status() {
+  local rc=0
+  getent passwd -- "$1" >/dev/null 2>&1 || rc=$?
+  case "$rc" in
+    0) return 0 ;;
+    2) return 1 ;;
+    *) return 2 ;;
+  esac
+}
+
+# Fail clearly unless user quotas are enabled on QUOTA_FS
+check_quota_enabled() {
+  local out
+  out=$(LC_ALL=C /usr/sbin/quotaon -pu "$QUOTA_FS" 2>&1 || true)
+  if ! grep -qE 'is on$' <<<"$out"; then
+    echo "[ERROR] User quotas are not enabled on $QUOTA_FS (quotaon -pu: ${out:-no output})."
+    echo "[ERROR] Enable them first (see readme: fstab usrquota + quotacheck + quotaon)."
+    return 1
+  fi
+}
+
 # Convert GB to KB (Linux quota uses KB units)
 gb_to_kb() {
   local gb="$1"
@@ -103,7 +134,7 @@ read_quota_from_ini() {
   local file="$1"
   local line val
 
-  line=$(grep -E '^disk_quota=' "$file" 2>/dev/null || true)
+  line=$(grep -m1 -E '^disk_quota=' "$file" 2>/dev/null || true)
   [[ -z "$line" ]] && return 1
 
   val="${line#disk_quota=}"
@@ -115,9 +146,9 @@ read_quota_from_ini() {
     return 0
   fi
 
-  # NGB
-  if [[ "$val" =~ ^([0-9]+)GB$ ]]; then
-    echo "${BASH_REMATCH[1]}"
+  # NGB (bounded, leading zeros normalised to avoid octal arithmetic)
+  if [[ "$val" =~ ^([0-9]{1,6})GB$ ]]; then
+    echo "$(( 10#${BASH_REMATCH[1]} ))"
     return 0
   fi
 
@@ -166,14 +197,22 @@ update_ini_with_logging() {
   local old_str
   old_str=$(get_config_quota_string "$user")
 
-  local new_str
-
+  local new_str content
   if [[ "$value" == "-1" ]]; then
-    echo "disk_quota=-1" > "$file"
+    content="disk_quota=-1"
     new_str="unlimited"
   else
-    echo "disk_quota=${value}GB" > "$file"
+    content="disk_quota=${value}GB"
     new_str="${value}GB"
+  fi
+
+  # Atomic write: temp file in the same directory, then rename
+  local tmp
+  tmp=$(mktemp "${file}.tmp.XXXXXX") || return 1
+  if ! { echo "$content" > "$tmp" && chown root:root "$tmp" && chmod 640 "$tmp" && mv -f -- "$tmp" "$file"; }; then
+    rm -f -- "$tmp"
+    echo "[ERROR] Cannot write $file"
+    return 1
   fi
 
   if [[ "$old_str" == "none" ]]; then
@@ -181,9 +220,6 @@ update_ini_with_logging() {
   else
     log_quota_change "UPDATE" "$user" "$old_str" "$new_str" "$reason"
   fi
-
-  chown root:root "$file"
-  chmod 640 "$file"
 }
 
 # -----------------------
@@ -191,6 +227,7 @@ update_ini_with_logging() {
 # -----------------------
 
 # Apply quota for a single user, according to /etc/hosting/<user>.ini.
+# Returns non-zero on failure (skips are not failures).
 # Behaviour:
 #   - If user is excluded: skip.
 #   - If user does not exist: warn and skip.
@@ -201,26 +238,36 @@ update_ini_with_logging() {
 apply_quota_for_user() {
   local user="$1"
 
+  if ! validate_username "$user"; then
+    echo "[ERROR] Invalid user name: $user"
+    return 1
+  fi
+
   # Exclude root / runcloud explicitly
   if is_excluded_user "$user"; then
     echo "[INFO] User $user is excluded from quota management, skipping."
-    return
+    return 0
   fi
 
   # Get user info from /etc/passwd
-  local line uid home
-  line=$(getent passwd "$user" || true)
-  [[ -z "$line" ]] && { echo "[WARN] User $user does not exist, skipping."; return; }
+  local line uid home st=0
+  line=$(getent passwd -- "$user" 2>/dev/null) || st=$?
+  if [[ "$st" -eq 2 ]]; then
+    echo "[WARN] User $user does not exist, skipping."
+    return 0
+  elif [[ "$st" -ne 0 || -z "$line" ]]; then
+    echo "[ERROR] User lookup failed for $user (getent exit $st)."
+    return 1
+  fi
 
-  uid=$(echo "$line"  | cut -d: -f3)
-  home=$(echo "$line" | cut -d: -f6)
+  IFS=: read -r _ _ uid _ _ home _ <<<"$line"
 
   # Only consider "client" users:
   #  - uid >= 1000
   #  - home under CLIENT_HOME_ROOT (e.g. /home/<user>)
-  if [[ "$uid" -lt 1000 ]] || [[ "$home" != ${CLIENT_HOME_ROOT}/* ]]; then
+  if [[ ! "$uid" =~ ^[0-9]+$ ]] || [[ "$uid" -lt 1000 ]] || [[ "$home" != ${CLIENT_HOME_ROOT}/* ]]; then
     echo "[INFO] User $user (uid=$uid, home=$home) is not a client user, skipping."
-    return
+    return 0
   fi
 
   local file="${CONF_DIR}/${user}.ini"
@@ -230,12 +277,12 @@ apply_quota_for_user() {
     if ! quota_value=$(read_quota_from_ini "$file"); then
       echo "[WARN] $file does not contain a valid disk_quota, using default ${DEFAULT_DISK_QUOTA_GB}GB."
       quota_value="$DEFAULT_DISK_QUOTA_GB"
-      update_ini_with_logging "$user" "$quota_value" "auto-default-invalid"
+      update_ini_with_logging "$user" "$quota_value" "auto-default-invalid" || return 1
     fi
   else
     echo "[INFO] No config file $file, creating default ${DEFAULT_DISK_QUOTA_GB}GB."
     quota_value="$DEFAULT_DISK_QUOTA_GB"
-    update_ini_with_logging "$user" "$quota_value" "auto-default-missing"
+    update_ini_with_logging "$user" "$quota_value" "auto-default-missing" || return 1
   fi
 
   # quota_value is either "-1" (unlimited) or an integer > 0
@@ -249,7 +296,7 @@ apply_quota_for_user() {
   else
     if [[ "$quota_value" -le 0 ]]; then
       echo "[WARN] disk_quota=${quota_value}GB for $user is not valid (<=0), skipping."
-      return
+      return 0
     fi
     local limit_kb
     limit_kb=$(gb_to_kb "$quota_value")
@@ -258,28 +305,61 @@ apply_quota_for_user() {
     echo "[INFO] Setting quota for $user: ${quota_value}GB (SOFT=HARD=${limit_kb}KB) on $QUOTA_FS."
   fi
 
-  /usr/sbin/setquota -u "$user" "$soft" "$hard" 0 0 "$QUOTA_FS"
+  if ! /usr/sbin/setquota -u "$user" "$soft" "$hard" 0 0 "$QUOTA_FS"; then
+    echo "[ERROR] setquota failed for $user."
+    return 1
+  fi
 }
 
 # Apply quota to all "client" users:
 #   - uid >= 1000
 #   - home under CLIENT_HOME_ROOT
 #   - excluding EXCLUDED_USERS
+# Continues on per-user failure and returns non-zero if any user failed.
 apply_all() {
+  local failures=()
   while IFS=: read -r username _ uid _ _ home _; do
-    if [[ "$uid" -ge 1000 ]] && [[ "$home" == ${CLIENT_HOME_ROOT}/* ]]; then
+    if [[ "$uid" =~ ^[0-9]+$ ]] && [[ "$uid" -ge 1000 ]] && [[ "$home" == ${CLIENT_HOME_ROOT}/* ]]; then
       if is_excluded_user "$username"; then
         echo "[INFO] User $username is excluded from quota management, skipping."
         continue
       fi
-      apply_quota_for_user "$username"
+      if ! validate_username "$username"; then
+        echo "[WARN] User name '$username' is not supported by this script, skipping."
+        continue
+      fi
+      if ! apply_quota_for_user "$username"; then
+        failures+=("$username")
+      fi
     fi
   done < /etc/passwd
+
+  if [[ ${#failures[@]} -gt 0 ]]; then
+    echo "[ERROR] Quota apply failed for ${#failures[@]} user(s): ${failures[*]}"
+    return 1
+  fi
 }
 
 # -----------------------
 # High-level commands
 # -----------------------
+
+# Exit unless $1 is a valid user name and the user exists
+require_valid_existing_user() {
+  local user="$1" st=0
+  if ! validate_username "$user"; then
+    echo "[ERROR] Invalid user name: $user"
+    exit 1
+  fi
+  user_status "$user" || st=$?
+  if [[ "$st" -eq 1 ]]; then
+    echo "[ERROR] User $user does not exist."
+    exit 1
+  elif [[ "$st" -ne 0 ]]; then
+    echo "[ERROR] User lookup failed for $user."
+    exit 1
+  fi
+}
 
 # Set quota for USER:
 #   - GB integer: N     (NGB)
@@ -289,10 +369,7 @@ set_user_quota() {
   local user="$1"
   local arg="$2"
 
-  if ! id "$user" >/dev/null 2>&1; then
-    echo "[ERROR] User $user does not exist."
-    exit 1
-  fi
+  require_valid_existing_user "$user"
 
   # Prevent managing excluded users
   if is_excluded_user "$user"; then
@@ -304,12 +381,12 @@ set_user_quota() {
 
   if [[ "$arg" == "-1" ]] || [[ "$arg" == "unlimited" ]]; then
     value="-1"
-  elif [[ "$arg" =~ ^([0-9]+)$ ]]; then
-    value="${BASH_REMATCH[1]}"
-  elif [[ "$arg" =~ ^([0-9]+)GB$ ]]; then
-    value="${BASH_REMATCH[1]}"
+  elif [[ "$arg" =~ ^([0-9]{1,6})$ ]]; then
+    value="$(( 10#${BASH_REMATCH[1]} ))"
+  elif [[ "$arg" =~ ^([0-9]{1,6})GB$ ]]; then
+    value="$(( 10#${BASH_REMATCH[1]} ))"
   else
-    echo "[ERROR] Invalid quota value (use e.g. 2, 5, 10, 2GB or -1/unlimited)."
+    echo "[ERROR] Invalid quota value (use e.g. 2, 5, 10, 2GB or -1/unlimited; max 999999 GB)."
     exit 1
   fi
 
@@ -328,10 +405,7 @@ set_user_quota() {
 unset_user_quota() {
   local user="$1"
 
-  if ! id "$user" >/dev/null 2>&1; then
-    echo "[ERROR] User $user does not exist."
-    exit 1
-  fi
+  require_valid_existing_user "$user"
 
   if is_excluded_user "$user"; then
     echo "[ERROR] User $user is excluded from quota management. Cannot unset disk_quota."
@@ -348,11 +422,18 @@ show_orphan_configs() {
   local found=false
   for file in "${CONF_DIR}"/*.ini; do
     [[ -e "$file" ]] || continue
-    local user
+    local user st=0
     user=$(basename "$file" .ini)
-    if ! id "$user" >/dev/null 2>&1; then
+    if ! validate_username "$user"; then
+      echo " - $file (invalid user name, ignored)"
+      continue
+    fi
+    user_status "$user" || st=$?
+    if [[ "$st" -eq 1 ]]; then
       echo " - $file (user '$user' does not exist)"
       found=true
+    elif [[ "$st" -ne 0 ]]; then
+      echo " - $file (user lookup failed, not treated as orphan)"
     fi
   done
   $found || echo " - none"
@@ -366,15 +447,22 @@ purge_orphan_configs() {
   local found=false
   for file in "${CONF_DIR}"/*.ini; do
     [[ -e "$file" ]] || continue
-    local user
+    local user st=0
     user=$(basename "$file" .ini)
-    if ! id "$user" >/dev/null 2>&1; then
+    if ! validate_username "$user"; then
+      echo "[PURGE] Skipping $file (invalid user name)"
+      continue
+    fi
+    user_status "$user" || st=$?
+    if [[ "$st" -eq 1 ]]; then
       local old_str
       old_str=$(get_config_quota_string "$user")
       echo "[PURGE] Removing $file (user '$user' does not exist)"
       rm -f -- "$file"
       log_quota_change "DELETE" "$user" "$old_str" "none" "purge-orphan"
       found=true
+    elif [[ "$st" -ne 0 ]]; then
+      echo "[PURGE] Skipping $file (user lookup failed, cannot confirm removal)"
     fi
   done
   $found || echo "[PURGE] No orphan config files to remove."
@@ -387,13 +475,21 @@ sync_quotas() {
   echo "[SYNC] Starting purge of orphan configs..."
   purge_orphan_configs
   echo "[SYNC] Purge completed. Applying quotas to all client users..."
-  apply_all
+  check_quota_enabled || return 1
+  if ! apply_all; then
+    echo "[SYNC] Sync completed with errors."
+    return 1
+  fi
   echo "[SYNC] Sync completed."
 }
 
 # Show config + system quota + consistency for ONE user
 show_user() {
   local user="$1"
+  if ! validate_username "$user"; then
+    echo "[ERROR] Invalid user name: $user"
+    return 1
+  fi
   local file="${CONF_DIR}/${user}.ini"
 
   echo "=================================================="
@@ -443,6 +539,10 @@ show_user() {
   used_kb=$(awk '{print $2}' <<<"$quota_line")
   soft_kb=$(awk '{print $3}' <<<"$quota_line")
   hard_kb=$(awk '{print $4}' <<<"$quota_line")
+  # quota(1) may append "*" when over quota; keep digits only
+  used_kb="${used_kb//[!0-9]/}"; used_kb="${used_kb:-0}"
+  soft_kb="${soft_kb//[!0-9]/}"; soft_kb="${soft_kb:-0}"
+  hard_kb="${hard_kb//[!0-9]/}"; hard_kb="${hard_kb:-0}"
 
   echo "  used=${used_kb}KB soft=${soft_kb}KB hard=${hard_kb}KB"
 
@@ -494,8 +594,8 @@ show_all_users() {
 
   # Then actual client users
   while IFS=: read -r username _ uid _ _ home _; do
-    if [[ "$uid" -ge 1000 ]] && [[ "$home" == ${CLIENT_HOME_ROOT}/* ]]; then
-      if is_excluded_user "$username"; then
+    if [[ "$uid" =~ ^[0-9]+$ ]] && [[ "$uid" -ge 1000 ]] && [[ "$home" == ${CLIENT_HOME_ROOT}/* ]]; then
+      if is_excluded_user "$username" || ! validate_username "$username"; then
         continue
       fi
       show_user "$username"
@@ -536,6 +636,11 @@ main() {
     exit 0
   fi
 
+  if [[ $EUID -ne 0 ]]; then
+    echo "[ERROR] This script must be run as root."
+    exit 1
+  fi
+
   local cmd="${1:-}"
   case "$cmd" in
     apply)
@@ -543,6 +648,7 @@ main() {
         usage
         exit 1
       fi
+      check_quota_enabled || exit 1
       if [[ "$2" == "all" ]]; then
         apply_all
       else
@@ -551,10 +657,12 @@ main() {
       ;;
     set)
       [[ $# -ge 3 ]] || { usage; exit 1; }
+      check_quota_enabled || exit 1
       set_user_quota "$2" "$3"
       ;;
     unset)
       [[ $# -ge 2 ]] || { usage; exit 1; }
+      check_quota_enabled || exit 1
       unset_user_quota "$2"
       ;;
     show)

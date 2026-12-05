@@ -15,3 +15,7 @@ Database identifiers (`POSTGRES_USER`, `POSTGRES_DB`, `POSTGRES_NON_ROOT_USER`) 
 - New defaults in 3.x (set explicitly if you rely on the old behaviour): `N8N_RUNNERS_TASK_TIMEOUT` 300 -> 60 seconds, `N8N_UNVERIFIED_PACKAGES_ENABLED` true -> false, Content Security Policy enforced (`N8N_CONTENT_SECURITY_POLICY`), Compression node limits lowered.
 - `~/.n8n/binaryData` is renamed to `~/.n8n/storage` on first start (inside the existing `/var/docker/n8n/volumes/n8n` mount, nothing to do).
 - Redis was bumped from 6 to 8 (RDB is forward compatible, but you cannot roll back to 6 afterwards). PostgreSQL stays on 16.
+
+## Security
+- Complete the owner account setup immediately after the first deploy (the first visitor can claim it).
+- `N8N_BLOCK_ENV_ACCESS_IN_NODE=false` lets every workflow editor read all container environment variables (including `N8N_ENCRYPTION_KEY` and the database password) with `$env`. Set it to `true` if no workflow uses `$env`: check the existing workflows first, the change can break them.

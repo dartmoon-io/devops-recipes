@@ -23,3 +23,11 @@ Copy all users to the `htpasswd` file, one user per line.
 
 # Upgrading from v2.1.1
 The image is now the multi-arch `ghcr.io/project-zot/zot` (previously the arch-specific `zot-linux-amd64`), pinned to `v2.1.23`. The `config.json` keys are unchanged, no manual steps are required. Back up the S3 bucket / `/var/docker/zotregistry` before upgrading.
+
+# Security
+- Access control: `config.json` no longer grants `read/create/update` on every repository to any authenticated user (`defaultPolicy` is now `[]`). Only the identities listed in the `policies` entry (`[RW_USER1]`, `[RW_USER2]`) get `read`, `create` and `update`; `adminPolicy` is unchanged (same identity format). Identities that are not listed cannot access any repository. Use the **htpasswd username** for local users and the **primary e-mail of the GitHub account** for GitHub OpenID users (zot identifies GitHub users by e-mail, not by username; their organisations are mapped to zot groups, so `"groups": ["<github-org>"]` in a policy grants the whole organisation). Accounts that only pull (deploy hosts, CI) need their own entry with `"actions": ["read"]`, otherwise pulls fail.
+- Existing deployments: the repo does not change the live `/var/docker/zotregistry/config.json` on the host. Review it, replace the `"**"` `defaultPolicy` with an explicit `policies` list of every identity that pushes or pulls, restart the stack, and test a push and a pull with each account type. Rollback: restore the previous `config.json` and restart.
+- With GitHub OpenID and no organisation restriction, any GitHub account can log in: restrict the GitHub OAuth app to your organisation.
+- `storage.storageDriver.skipverify` must stay `false` (TLS verification of the S3 endpoint). If the endpoint uses a private CA, mount the CA certificate into the container instead of disabling verification.
+- `config.json` contains the S3 and OAuth secrets: keep it `chmod 600` on the host (same for `htpasswd`). Both files are mounted read-only.
+- Log level is `info` (`debug` is too verbose for production).

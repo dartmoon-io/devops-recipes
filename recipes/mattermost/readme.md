@@ -16,3 +16,6 @@ Mattermost 12 requires PostgreSQL 15 or newer (v14 is no longer supported and is
 5. Deploy the full stack. Mattermost 12 runs the schema migrations on first start.
 
 Also review the v12 breaking changes (plugins must be compatible with v12, `atmos/camo` image proxy removed, Slack import API removed): <https://docs.mattermost.com/administration-guide/upgrade/important-upgrade-notes.html>. Keep `postgres-14` until everything is verified.
+
+## Security
+`8443/udp` is only used by Mattermost Calls. Hosts using the UFW + DOCKER-USER firewall scheme block published ports by default: run `sudo ufw allow 8443/udp` to use Calls, otherwise remove the `ports:` block from the compose.

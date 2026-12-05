@@ -10,7 +10,7 @@
             "bucket": "[BUCKET]",
             "regionendpoint": "[REGION_ENDPOINT]",
             "secure": true,
-            "skipverify": true,
+            "skipverify": false,
             "forcepathstyle": true,
             "accesskey": "[ACCESS_KEY]",
             "secretkey": "[SECRET_KEY]"
@@ -23,7 +23,13 @@
         "accessControl": {
             "repositories": {
                 "**": {
-                    "defaultPolicy": ["read", "update", "create"]
+                    "policies": [
+                        {
+                            "users": ["[RW_USER1]", "[RW_USER2]"],
+                            "actions": ["read", "create", "update"]
+                        }
+                    ],
+                    "defaultPolicy": []
                 }
             },
             "adminPolicy": {
@@ -47,7 +53,7 @@
         }
     },
     "log": {
-        "level": "debug"
+        "level": "info"
     },
     "extensions": {
         "search": {

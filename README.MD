@@ -10,48 +10,27 @@ Enjoy!
 - [`tools/`](tools/): host scripts (backups, disk quotas, VPN) that run outside Portainer.
 
 ## Important
-Do not run Docker or public services as root. Always create a dedicated user where possible.
+Do not log in as root and do not run public services as root. Create a dedicated admin user with sudo:
 
 ```bash
 sudo adduser ubuntu
 sudo usermod -aG sudo ubuntu
 ```
 
+Do not add users to the `docker` group: access to the Docker socket is equivalent to passwordless root on the host. Use `sudo docker ...` instead. For the same reason, every container that mounts `/var/run/docker.sock` (Portainer, Portainer Agent, the Traefik socket proxy) is root-equivalent: keep that list short and justify every addition.
+
 ## Prerequisites
-- Upgrade the system and enable unattended upgrades on the first installation of the server: see [Unattended upgrades](#unattended-upgrades).
-- Configure outgoing mail through an external SMTP server, so the host can send reports: see [Outgoing mail](#outgoing-mail-msmtp--msmtpq).
-- Install Docker: <https://docs.docker.com/engine/install/ubuntu/>
-- Store persistent data under `/var/docker/<service>/volumes/` to simplify backups.
-- Use named Docker volumes only for data that can be recreated (for example cache).
-- Enable UFW:
+Apply these steps, in this order, on the first installation of the server. Keep a provider console (VNC/serial/rescue) available while you change SSH and the firewall.
 
-```bash
-sudo apt-get update
-sudo apt-get install -y ufw
-sudo ufw allow OpenSSH
-sudo ufw enable
-```
-
-- Put Docker behind UFW by appending this block to `/etc/ufw/after.rules`:
-
-```txt
-# Put Docker behind UFW
-*filter
-:DOCKER-USER - [0:0]
-:ufw-user-input - [0:0]
-
--A DOCKER-USER -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
--A DOCKER-USER -m conntrack --ctstate INVALID -j DROP
--A DOCKER-USER -i eth0 -j ufw-user-input
--A DOCKER-USER -i eth0 -j DROP
-COMMIT
-```
-
-Then reload UFW:
-
-```bash
-sudo ufw reload
-```
+1. Upgrade the system and enable unattended upgrades: see [Unattended upgrades](#unattended-upgrades).
+2. Configure outgoing mail through an external SMTP server, so the host can send reports: see [Outgoing mail](#outgoing-mail-msmtp--msmtpq).
+3. Harden SSH: see [SSH hardening](#ssh-hardening).
+4. Enable the firewall and put Docker behind it: see [Firewall (UFW + Docker)](#firewall-ufw--docker).
+5. Install Docker: <https://docs.docker.com/engine/install/ubuntu/>, then configure the daemon: see [Docker daemon](#docker-daemon).
+6. Apply the kernel settings: see [Kernel hardening (sysctl)](#kernel-hardening-sysctl).
+7. Cap the logs and enable auditing: see [Logging and auditing](#logging-and-auditing).
+8. Store persistent data under `/var/docker/<service>/volumes/` to simplify backups, and schedule the backups: see [`tools/borg`](tools/borg/).
+9. Use named Docker volumes only for data that can be recreated (for example cache).
 
 ### Unattended upgrades
 Do this once, during the first installation/configuration of the server.
@@ -295,6 +274,226 @@ systemctl list-timers msmtpq-flush.timer
 
 The queue only covers temporary outages. A wrong password or a blocked sender also ends up in the queue and nobody is notified: periodically check the queue, or add an Uptime Kuma push monitor as a heartbeat for the host.
 
+### SSH hardening
+Key-only authentication, no root login. Brute force against SSH keys is not practical, so this (plus the `ufw limit` rule below) makes fail2ban unnecessary for SSH.
+
+Prerequisites (do not skip, or you can lock yourself out):
+- Your public key is in `~/.ssh/authorized_keys` of the admin user (`ssh-copy-id ubuntu@<server>`), and logging in with it works.
+- `sudo` works for that user.
+- Keep the current SSH session open until the new configuration is tested from a second terminal.
+
+1. Create `/etc/ssh/sshd_config.d/00-hardening.conf`. The main `sshd_config` includes this directory first and sshd keeps the first value it reads for each option, so the `00-` prefix wins over drop-ins added by cloud images (for example `50-cloud-init.conf` with `PasswordAuthentication yes`):
+
+```bash
+sudo nano /etc/ssh/sshd_config.d/00-hardening.conf
+```
+
+```txt
+PermitRootLogin no
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+PermitEmptyPasswords no
+PubkeyAuthentication yes
+AuthenticationMethods publickey
+LoginGraceTime 30
+X11Forwarding no
+AllowAgentForwarding no
+# Local forwarding is used for the Portainer emergency access (ssh -L 9443:localhost:9443)
+AllowTcpForwarding local
+# Optional: only these users can log in (list every admin/deploy user first!)
+# AllowUsers ubuntu
+```
+
+2. Validate and apply:
+
+```bash
+sudo sshd -t && sudo systemctl reload ssh
+```
+
+3. From a **second terminal**, log in again with your key, then check the effective values:
+
+```bash
+sudo sshd -T | grep -Ei '^(permitrootlogin|passwordauthentication|kbdinteractiveauthentication|authenticationmethods|allowtcpforwarding) '
+ssh -o PubkeyAuthentication=no ubuntu@<server>   # must fail with "Permission denied (publickey)"
+```
+
+Rollback: `sudo rm /etc/ssh/sshd_config.d/00-hardening.conf && sudo sshd -t && sudo systemctl reload ssh` (from the open session or the provider console).
+
+### Firewall (UFW + Docker)
+Docker publishes container ports with its own iptables rules in the `nat`/`FORWARD` path: that traffic never goes through UFW's `INPUT` rules, so a plain `ufw deny` does not protect published ports. The `DOCKER-USER` block below sends the traffic arriving from the Internet interface to the containers through UFW's user rules, so only what you `ufw allow` is reachable.
+
+1. Find the Internet-facing interface. It is often **not** `eth0` (for example `ens3`, `enp1s0`); if the name in the rules is wrong, the rules never match and **every published port stays open**:
+
+```bash
+ip route show default        # "default via ... dev ens3 ..." -> the interface is ens3
+ip -6 route show default
+```
+
+2. Enable UFW. `limit` allows SSH but rate limits it (an IP that opens 6 or more connections in 30 seconds is dropped); if automation opens many SSH connections, use `allow` from its source IPs instead. `80` and `443` are required by Traefik.
+
+```bash
+sudo apt-get update
+sudo apt-get install -y ufw
+sudo ufw default deny incoming
+sudo ufw default allow outgoing
+sudo ufw limit OpenSSH
+sudo ufw allow 80/tcp
+sudo ufw allow 443/tcp
+sudo ufw enable
+```
+
+3. Put Docker behind UFW by appending this block to `/etc/ufw/after.rules`, replacing `eth0` with your interface:
+
+```txt
+# Put Docker behind UFW
+*filter
+:DOCKER-USER - [0:0]
+:ufw-user-input - [0:0]
+
+-A DOCKER-USER -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
+-A DOCKER-USER -m conntrack --ctstate INVALID -j DROP
+-A DOCKER-USER -i eth0 -j ufw-user-input
+-A DOCKER-USER -i eth0 -j DROP
+COMMIT
+```
+
+4. Same for IPv6 (Docker manages ip6tables too): append this block to `/etc/ufw/after6.rules`, with the same interface:
+
+```txt
+# Put Docker behind UFW (IPv6)
+*filter
+:DOCKER-USER - [0:0]
+:ufw6-user-input - [0:0]
+
+-A DOCKER-USER -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
+-A DOCKER-USER -m conntrack --ctstate INVALID -j DROP
+-A DOCKER-USER -i eth0 -j ufw6-user-input
+-A DOCKER-USER -i eth0 -j DROP
+COMMIT
+```
+
+5. Reload UFW and check that SSH is still allowed **before** closing your session:
+
+```bash
+sudo ufw reload
+sudo ufw status verbose
+sudo iptables -S DOCKER-USER
+sudo ip6tables -S DOCKER-USER
+```
+
+How the rules match published ports:
+- The traffic is already translated (DNAT) when it reaches `DOCKER-USER`, so the UFW rule must use the **container** port: for `"8443:8443/udp"` run `sudo ufw allow 8443/udp`; for `"8080:80"` you would allow `80/tcp`. Ports published on `127.0.0.1` are never reachable from outside and need no rule.
+- Ports to allow, per recipe: Traefik `80/tcp`, `443/tcp`; docker-mailserver `25`, `465`, `587`, `993` (and `143` only if kept); Mattermost Calls `8443/udp`; WireGuard its UDP port (a host service, normal UFW rule). **Never** open Portainer's `8000` and `9443` to everyone: the local agent reaches them internally. Edge agents on **other** hosts that use the tunnel need `8000` from their IP only: `sudo ufw allow from <agent-ip> to any port 8000 proto tcp`.
+- Traffic between containers and from the host itself does not arrive on the Internet interface and is not affected.
+
+Verify from a machine **outside** the server (IPv4 and IPv6): only the ports you allowed answer.
+
+```bash
+nmap -Pn -p 22,25,80,143,443,465,587,993,8000,9443 <server-ipv4>
+nmap -6 -Pn -p 22,80,443,8000,9443 <server-ipv6>
+sudo ss -tulpn   # on the server: review every listening service
+```
+
+These rules rely on Docker's default iptables firewall backend: if Docker is ever switched to the nftables backend (`firewall-backend` in `daemon.json`), `DOCKER-USER` is not used and published ports are public again; re-check with `nmap` after any Docker firewall change.
+
+Rollback: remove the block(s) from `after.rules`/`after6.rules` and run `sudo ufw reload` (published ports become public again), or `sudo ufw disable` from the provider console.
+
+### Docker daemon
+Create (or merge into) `/etc/docker/daemon.json`:
+
+```json
+{
+  "log-driver": "json-file",
+  "log-opts": {
+    "max-size": "10m",
+    "max-file": "3"
+  },
+  "live-restore": true
+}
+```
+
+- `log-opts`: the default `json-file` driver keeps container logs forever (no rotation): a noisy container eventually fills the disk and takes every service down. Recipes that set their own `logging` (Harbor) are not affected.
+- `live-restore`: containers keep running while the Docker daemon is restarted or upgraded to a patch release (Docker is upgraded manually, see [Unattended upgrades](#unattended-upgrades)). It is not supported across major (`YY.MM`) upgrades: plan downtime for those.
+
+Options intentionally **not** set globally: `no-new-privileges` (breaks images that rely on setuid/setgid helpers, for example Postfix in docker-mailserver; set it per service instead), `userns-remap` and rootless Docker (break the ownership of the `/var/docker` bind mounts and Portainer's host management), `icc: false` (only affects the default bridge, the stacks use their own networks).
+
+Apply:
+
+```bash
+sudo dockerd --validate --config-file=/etc/docker/daemon.json
+sudo systemctl reload docker
+docker info --format 'live-restore={{.LiveRestoreEnabled}} logging={{.LoggingDriver}}'
+```
+
+The reload enables `live-restore` without stopping containers. The log options require a daemon restart and apply only to containers created afterwards: in a maintenance window, once `live-restore` is active, run `sudo systemctl restart docker` (containers keep running), then recreate each stack's containers: the daemon defaults are not part of the compose configuration, so a plain update does not recreate them. Use `docker compose up -d --force-recreate` (Portainer: *Update the stack* with *Re-pull image and redeploy*, or the next image upgrade). Check a recreated container with `docker inspect -f '{{.HostConfig.LogConfig}}' <container>`. Rollback: restore the previous `daemon.json` and reload/restart Docker.
+
+### Kernel hardening (sysctl)
+Create `/etc/sysctl.d/60-hardening.conf`:
+
+```txt
+# Hide kernel pointers and the kernel log from unprivileged users (local exploit aids)
+kernel.kptr_restrict = 2
+kernel.dmesg_restrict = 1
+# Unprivileged eBPF is a common local privilege escalation vector (cannot be re-enabled without a reboot)
+kernel.unprivileged_bpf_disabled = 1
+net.core.bpf_jit_harden = 2
+# Ignore ICMP redirects and source routing, do not send redirects
+net.ipv4.conf.all.accept_redirects = 0
+net.ipv4.conf.default.accept_redirects = 0
+net.ipv6.conf.all.accept_redirects = 0
+net.ipv6.conf.default.accept_redirects = 0
+net.ipv4.conf.all.send_redirects = 0
+net.ipv4.conf.default.send_redirects = 0
+net.ipv4.conf.all.accept_source_route = 0
+net.ipv6.conf.all.accept_source_route = 0
+net.ipv4.tcp_syncookies = 1
+```
+
+Do **not** disable `net.ipv4.ip_forward`: Docker (and WireGuard) need it.
+
+```bash
+sudo sysctl --system
+sysctl kernel.kptr_restrict kernel.dmesg_restrict kernel.unprivileged_bpf_disabled
+```
+
+Rollback: delete the file and reboot.
+
+### Logging and auditing
+1. Cap the systemd journal (persistent by default on Ubuntu/Debian 12 with `/var/log/journal`):
+
+```bash
+sudo mkdir -p /etc/systemd/journald.conf.d
+printf '[Journal]\nSystemMaxUse=1G\nMaxRetentionSec=3month\n' | sudo tee /etc/systemd/journald.conf.d/00-size.conf
+sudo systemctl restart systemd-journald
+```
+
+2. Record changes to the files that control access to the host, so a compromise or a mistake can be traced:
+
+```bash
+sudo apt install -y auditd
+sudo nano /etc/audit/rules.d/50-host.rules
+```
+
+```txt
+-w /etc/ssh/sshd_config -p wa -k sshd
+-w /etc/ssh/sshd_config.d/ -p wa -k sshd
+-w /etc/sudoers -p wa -k sudoers
+-w /etc/sudoers.d/ -p wa -k sudoers
+-w /etc/passwd -p wa -k identity
+-w /etc/group -p wa -k identity
+-w /etc/docker/ -p wa -k docker
+-w /etc/ufw/ -p wa -k firewall
+-w /usr/bin/dockerd -p x -k docker
+```
+
+```bash
+sudo augenrules --load
+sudo auditctl -l
+sudo ausearch -k sshd --start today   # example query
+```
+
+3. Monitor the host from **outside** (an Uptime Kuma instance on another server): a monitor on this server cannot alert you when this server is down.
+
 ## Docker Compose standard (mandatory)
 Use this standard for every `docker-compose.yml` in `recipes/`.
 Apply these rules to all recipes in `recipes/`.
@@ -304,6 +503,15 @@ Apply these rules to all recipes in `recipes/`.
 - Keep section order: `services` → `networks` → `volumes`.
 - Use `restart: unless-stopped` by default.
 - Keep names clean and consistent (service name must match product name).
+
+### Security rules
+- Publish only ports that must be reachable from outside (`ports:`); everything web goes through Traefik. Host-only ports are bound to `127.0.0.1`.
+- Databases, caches and workers stay on a per-stack network, never on the shared `traefik` network.
+- Do not mount `/var/run/docker.sock` unless the product cannot work without it; document why in the recipe readme.
+- Required secrets use `${VAR:?VAR is required}`, so a stack with an empty secret refuses to deploy instead of starting insecurely.
+- Pin image versions (never `latest`).
+- Add `security_opt: [no-new-privileges:true]` (and `cap_drop: [ALL]` with only the needed `cap_add`) when the image supports it; test before applying to an existing stack.
+- Each recipe readme has a `Security` section for its trade-offs (exposed ports, privileges, admin endpoints).
 
 ### Service field order
 Inside each service, keep this order when applicable:
@@ -367,7 +575,7 @@ docker compose up -d
 ```
 
 ### Launch Traefik stack
-1. Open Portainer at `https://localhost:9443/#!/internal-auth`.
+1. Open Portainer at `https://localhost:9443/#!/internal-auth` through an SSH tunnel (`ssh -L 9443:localhost:9443 ubuntu@<server>`, see [`recipes/portainer`](recipes/portainer/)); port 9443 must never be opened in the firewall.
 2. Create a new stack and paste `recipes/traefik/docker-compose.yml`.
 3. Fill all environment variables from `recipes/traefik/.env`.
 4. Deploy the stack.

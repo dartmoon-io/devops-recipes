@@ -17,6 +17,8 @@ sudo apt install -y quota linux-modules-extra-$(uname -r)
 
 2. Enable ext4 native quota feature on the filesystem
 
+> Take a provider snapshot/backup of the server before changing filesystem features. Rollback: restore the snapshot (or, from rescue mode, `tune2fs -O ^quota /dev/sda1` and `e2fsck -f /dev/sda1`).
+
 From your provider’s rescue/live environment:
 
 ```bash
@@ -37,9 +39,10 @@ sudo e2fsck -f /dev/sda1
 Then reboot the server normally from disk.
 
 3. Configure /etc/fstab for quotas
-On the normal system, edit /etc/fstab and add usrquota,grpquota to the root filesystem options:
+On the normal system, back up and edit /etc/fstab and add usrquota,grpquota to the root filesystem options:
 
 ```bash
+sudo cp -a /etc/fstab /etc/fstab.bak.$(date +%F)
 sudo nano /etc/fstab
 ```
 
@@ -48,6 +51,14 @@ Example line:
 ```fstab
 UUID=xxxx-xxxx  /  ext4  defaults,usrquota,grpquota  0  1
 ```
+
+Validate the file before applying changes or rebooting (a broken fstab can leave the server unbootable):
+
+```bash
+sudo findmnt --verify
+```
+
+Rollback: restore the backup (`sudo cp -a /etc/fstab.bak.<date> /etc/fstab`) or the provider snapshot.
 
 Apply changes:
 
@@ -140,6 +151,16 @@ sudo chown root:root /etc/hosting/c034_verdi.ini
 sudo chmod 640 /etc/hosting/c034_verdi.ini
 ```
 
+
+## Excluded users (important)
+
+The default quota (2GB) applies to **every** user with uid >= 1000 and a home under `/home`, including administrative users such as the `ubuntu` sudo user. Add them to `EXCLUDED_USERS` at the top of `hosting.sh` before the first `sync`/`apply`, otherwise they get a hard 2GB limit:
+
+```bash
+EXCLUDED_USERS=("root" "runcloud" "ubuntu")
+```
+
+User names must match `^[a-z_][a-z0-9_-]{0,31}$`; quota values are limited to 1-999999 GB. The script must run as root, refuses to apply quotas if user quotas are not enabled on the filesystem, continues past per-user failures and exits non-zero if any failed, and never purges a config if the user lookup fails for a transient reason.
 
 ## Cron job to enforce quotas
 

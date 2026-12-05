@@ -14,10 +14,14 @@ services:
       - --entrypoints.websecure.address=:443
       - --entrypoints.websecure.forwardedHeaders.trustedips=${TRUSTED_IPS}
       - --providers.docker=true
+      # Docker API through the read-only socket proxy below, never the raw socket
+      - --providers.docker.endpoint=tcp://socket-proxy:2375
       - --providers.docker.exposedByDefault=false
       - --providers.docker.network=traefik
       - --api.dashboard=true
       - --ping=true
+      # Security headers on every HTTPS router (middleware defined in the labels below)
+      - --entrypoints.websecure.http.middlewares=security-headers@docker
       - --certificatesresolvers.letsencrypt.acme.tlschallenge=true
       - --certificatesresolvers.letsencrypt.acme.email=${LETSENCRYPT_ACME_EMAIL}
       - --certificatesresolvers.letsencrypt.acme.storage=/letsencrypt/acme.json
@@ -26,19 +30,27 @@ services:
       - 443:443
     volumes:
       - /var/docker/traefik/volumes/letsencrypt:/letsencrypt
-      - /var/run/docker.sock:/var/run/docker.sock:ro
     labels:
       - traefik.enable=true
+      # Load these labels even while the healthcheck is "starting"/"unhealthy": the security-headers middleware
+      # is used by every HTTPS router, without it they would all return 404 until Traefik is healthy
+      - traefik.docker.allownonrunning=true
       - traefik.http.routers.traefik-dashboard.rule=Host(`${TRAEFIK_DASHBOARD_HOST}`)
       - traefik.http.routers.traefik-dashboard.entrypoints=websecure
       - traefik.http.routers.traefik-dashboard.tls.certresolver=letsencrypt
       - traefik.http.routers.traefik-dashboard.service=api@internal
       - traefik.http.routers.traefik-dashboard.middlewares=traefik-dashboard-auth
-      - traefik.http.middlewares.traefik-dashboard-auth.basicauth.users=${TRAEFIK_DASHBOARD_AUTH}
+      - traefik.http.middlewares.traefik-dashboard-auth.basicauth.users=${TRAEFIK_DASHBOARD_AUTH:?TRAEFIK_DASHBOARD_AUTH is required}
       - traefik.http.middlewares.https-redirect.redirectscheme.scheme=https
       - traefik.http.middlewares.https-redirect.redirectscheme.permanent=true
+      # HSTS without includeSubDomains/preload (other subdomains of the zone may not be served by this host).
+      # Only HSTS and nosniff: apps either do not set them or set the same value, so no stricter app header is overridden.
+      - traefik.http.middlewares.security-headers.headers.stsSeconds=31536000
+      - traefik.http.middlewares.security-headers.headers.contentTypeNosniff=true
       # Optional dashboard source restriction:
       # - traefik.http.middlewares.ipallowlist.ipallowlist.sourcerange=${IP_WHITELIST}
+      # Behind Cloudflare (or another proxy) also add, otherwise the proxy IP is matched instead of the client IP:
+      # - traefik.http.middlewares.ipallowlist.ipallowlist.ipstrategy.depth=1
       # - traefik.http.routers.traefik-dashboard.middlewares=traefik-dashboard-auth,ipallowlist
     security_opt:
       - no-new-privileges:true
@@ -54,10 +66,38 @@ services:
       interval: 30s
       timeout: 5s
       retries: 3
+      start_period: 10s
+      start_interval: 2s
+    depends_on:
+      - socket-proxy
     restart: unless-stopped
     networks:
       - traefik
+      - socket-proxy
+
+  # Read-only Docker API for Traefik: only GET on containers/events/version/ping, no POST.
+  # Traefik is internet-facing; with the raw socket (even :ro) a Traefik compromise is root on the host.
+  socket-proxy:
+    image: lscr.io/linuxserver/socket-proxy:3.4.9
+    environment:
+      - CONTAINERS=1
+      - EVENTS=1
+      - PING=1
+      - VERSION=1
+      - POST=0
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    tmpfs:
+      - /run
+    restart: unless-stopped
+    networks:
+      - socket-proxy
 
 networks:
   traefik:
     external: true
+  socket-proxy:
+    internal: true

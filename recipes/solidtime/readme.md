@@ -40,3 +40,7 @@ sudo chown -R 1000:1000 /var/docker/solidtime/volumes/storage
 - `DB_DATABASE` and `DB_USERNAME` default to `solidtime`; if your stack still defines them they keep working (never change them on an initialised database).
 - `DB_PASSWORD` is now mandatory: the insecure `secret` fallback was removed. Keep the value your database was initialised with.
 - `gotenberg` now has `restart: unless-stopped`; `app`, `scheduler` and `queue` wait for the database healthcheck.
+
+## Security
+- `TRUSTED_PROXIES` trusts any source. Only containers on the shared `traefik` network can reach the app, so the impact is limited (low), but do not publish the app ports.
+- Open registration: not documented here, check <https://docs.solidtime.io/> for the option to disable it (variable name not verified).

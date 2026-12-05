@@ -17,7 +17,6 @@ Before deploying any recipe, follow the prerequisites, the Docker Compose standa
 | Recipe | Description |
 | --- | --- |
 | [docker-mailserver](docker-mailserver/) | Mail server (SMTP/IMAP) |
-| [drone](drone/) | Drone CI server, authenticated with GitHub OAuth |
 | [harbor](harbor/) | Harbor container registry |
 | [kutt](kutt/) | Kutt URL shortener |
 | [mattermost](mattermost/) | Mattermost team chat |

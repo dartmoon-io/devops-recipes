@@ -3,9 +3,9 @@ services:
     image: outlinewiki/outline:1.13.0
     environment:
       - NODE_ENV=production
-      - SECRET_KEY=${SECRET_KEY}
-      - UTILS_SECRET=${UTILS_SECRET}
-      - DATABASE_URL=postgres://${DATABASE_USER:-outline}:${DATABASE_PASSWORD}@postgres:5432/${DATABASE_NAME:-outline}
+      - SECRET_KEY=${SECRET_KEY:?SECRET_KEY is required}
+      - UTILS_SECRET=${UTILS_SECRET:?UTILS_SECRET is required}
+      - DATABASE_URL=postgres://${DATABASE_USER:-outline}:${DATABASE_PASSWORD:?DATABASE_PASSWORD is required}@postgres:5432/${DATABASE_NAME:-outline}
       - PGSSLMODE=disable
       - REDIS_URL=redis://redis:6379
       - URL=https://${TRAEFIK_HOST}
@@ -73,7 +73,7 @@ services:
     image: postgres:15.20
     environment:
       - POSTGRES_USER=${DATABASE_USER:-outline}
-      - POSTGRES_PASSWORD=${DATABASE_PASSWORD}
+      - POSTGRES_PASSWORD=${DATABASE_PASSWORD:?DATABASE_PASSWORD is required}
       - POSTGRES_DB=${DATABASE_NAME:-outline}
     volumes:
       - "/var/docker/outline/volumes/postgres:/var/lib/postgresql/data"

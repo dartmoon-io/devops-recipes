@@ -5,7 +5,7 @@ services:
       PORT: 3000
       SITE_NAME: ${SITE_NAME}
       DEFAULT_DOMAIN: ${TRAEFIK_HOST}
-      JWT_SECRET: ${JWT_SECRET}
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET is required}
       LINK_LENGTH: 6
       LINK_CUSTOM_ALPHABET: abcdefghkmnpqrstuvwxyzABCDEFGHKLMNPQRSTUVWXYZ23456789
       TRUST_PROXY: true
@@ -18,7 +18,7 @@ services:
       DB_PORT: 3306
       DB_NAME: kutt
       DB_USER: kutt
-      DB_PASSWORD: ${DB_PASSWORD}
+      DB_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD is required}
       DB_SSL: false
       DB_POOL_MIN: 0
       DB_POOL_MAX: 10
@@ -60,7 +60,7 @@ services:
     environment:
       MARIADB_DATABASE: kutt
       MARIADB_USER: kutt
-      MARIADB_PASSWORD: ${DB_PASSWORD}
+      MARIADB_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD is required}
       MARIADB_RANDOM_ROOT_PASSWORD: "1"
     volumes:
       - /var/docker/kutt/volumes/mariadb:/var/lib/mysql

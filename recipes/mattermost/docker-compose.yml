@@ -4,7 +4,7 @@ services:
     environment:
       - TZ=${TZ}
       - MM_SQLSETTINGS_DRIVERNAME=postgres
-      - MM_SQLSETTINGS_DATASOURCE=postgres://${DATABASE_USER:-mattermost}:${DATABASE_PASSWORD}@postgres:5432/${DATABASE_NAME:-mattermost}?sslmode=disable&connect_timeout=10
+      - MM_SQLSETTINGS_DATASOURCE=postgres://${DATABASE_USER:-mattermost}:${DATABASE_PASSWORD:?DATABASE_PASSWORD is required}@postgres:5432/${DATABASE_NAME:-mattermost}?sslmode=disable&connect_timeout=10
       - MM_BLEVESETTINGS_INDEXDIR=/mattermost/bleve-indexes
       - MM_SERVICESETTINGS_SITEURL=https://${TRAEFIK_HOST}
     volumes:
@@ -44,7 +44,7 @@ services:
     environment:
       - TZ=${TZ}
       - POSTGRES_USER=${DATABASE_USER:-mattermost}
-      - POSTGRES_PASSWORD=${DATABASE_PASSWORD}
+      - POSTGRES_PASSWORD=${DATABASE_PASSWORD:?DATABASE_PASSWORD is required}
       - POSTGRES_DB=${DATABASE_NAME:-mattermost}
     volumes:
       - "/var/docker/mattermost/volumes/postgres:/var/lib/postgresql/data"
