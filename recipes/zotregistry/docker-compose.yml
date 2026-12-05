@@ -1,7 +1,7 @@
 services:
   zotregistry:
-    image: ghcr.io/project-zot/zot-linux-amd64:v2.1.1
-    volumes: 
+    image: ghcr.io/project-zot/zot:v2.1.23
+    volumes:
       - /var/docker/zotregistry/config.json:/etc/zot/config.json
       - /var/docker/zotregistry/htpasswd:/etc/zot/htpasswd
     labels:

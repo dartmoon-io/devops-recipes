@@ -1,6 +1,6 @@
 services:
   uptime-kuma:
-    image: louislam/uptime-kuma:2.0.2
+    image: louislam/uptime-kuma:2.5.13
     volumes:
       - "/var/docker/uptime-kuma/volumes/data:/app/data:rw"
     labels:

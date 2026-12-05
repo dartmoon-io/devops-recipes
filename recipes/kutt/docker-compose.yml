@@ -1,13 +1,13 @@
 services:
   server:
-    image: kutt/kutt:v3.2.3
+    image: kutt/kutt:v3.2.6
     environment:
       PORT: 3000
       SITE_NAME: ${SITE_NAME}
-      DEFAULT_DOMAIN: ${DEFAULT_DOMAIN}
+      DEFAULT_DOMAIN: ${TRAEFIK_HOST}
       JWT_SECRET: ${JWT_SECRET}
-      LINK_LENGTH: ${LINK_LENGTH}
-      LINK_CUSTOM_ALPHABET: ${LINK_CUSTOM_ALPHABET}
+      LINK_LENGTH: 6
+      LINK_CUSTOM_ALPHABET: abcdefghkmnpqrstuvwxyzABCDEFGHKLMNPQRSTUVWXYZ23456789
       TRUST_PROXY: true
       DISALLOW_REGISTRATION: true
       DISALLOW_ANONYMOUS_LINKS: true
@@ -47,20 +47,21 @@ services:
       - "traefik.http.routers.kutt-secure.tls.certresolver=letsencrypt"
       - "traefik.http.services.kutt-secure.loadbalancer.server.port=3000"
       - "traefik.http.services.kutt-secure.loadbalancer.server.scheme=http"
-    networks:
-      - kutt
-      - traefik
     depends_on:
       - mariadb
       - redis
-        
+    restart: unless-stopped
+    networks:
+      - kutt
+      - traefik
+
   mariadb:
-    image: mariadb:10
+    image: mariadb:10.11.20
     environment:
       MARIADB_DATABASE: kutt
       MARIADB_USER: kutt
       MARIADB_PASSWORD: ${DB_PASSWORD}
-      MARIADB_ROOT_PASSWORD: ${DB_PASSWORD}
+      MARIADB_RANDOM_ROOT_PASSWORD: "1"
     volumes:
       - /var/docker/kutt/volumes/mariadb:/var/lib/mysql
     networks:
@@ -68,11 +69,11 @@ services:
     restart: unless-stopped
 
   redis:
-    image: redis:alpine
+    image: redis:8.12.1-alpine
     networks:
       - kutt
     restart: unless-stopped
-      
+
 networks:
   kutt:
     driver: bridge

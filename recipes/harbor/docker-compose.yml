@@ -1,6 +1,6 @@
 services:
   log:
-    image: goharbor/harbor-log:v2.12.2
+    image: goharbor/harbor-log:v2.16.0
     container_name: harbor-log
     restart: unless-stopped
     cap_drop:
@@ -23,8 +23,10 @@ services:
     networks:
       - harbor
   registry:
-    image: goharbor/registry-photon:v2.12.2
+    image: goharbor/registry-photon:v2.16.0
     container_name: registry
+    env_file:
+      - /var/docker/harbor/harbor/common/config/registry/env
     restart: unless-stopped
     cap_drop:
       - ALL
@@ -51,7 +53,7 @@ services:
         syslog-address: "tcp://localhost:1514"
         tag: "registry"
   registryctl:
-    image: goharbor/harbor-registryctl:v2.12.2
+    image: goharbor/harbor-registryctl:v2.16.0
     container_name: registryctl
     env_file:
       - /var/docker/harbor/harbor/common/config/registryctl/env
@@ -81,7 +83,7 @@ services:
         syslog-address: "tcp://localhost:1514"
         tag: "registryctl"
   postgresql:
-    image: goharbor/harbor-db:v2.12.2
+    image: goharbor/harbor-db:v2.16.0
     container_name: harbor-db
     restart: unless-stopped
     cap_drop:
@@ -106,7 +108,7 @@ services:
         tag: "postgresql"
     shm_size: '1gb'
   core:
-    image: goharbor/harbor-core:v2.12.2
+    image: goharbor/harbor-core:v2.16.0
     container_name: harbor-core
     env_file:
       - /var/docker/harbor/harbor/common/config/core/env
@@ -145,7 +147,7 @@ services:
         syslog-address: "tcp://localhost:1514"
         tag: "core"
   portal:
-    image: goharbor/harbor-portal:v2.12.2
+    image: goharbor/harbor-portal:v2.16.0
     container_name: harbor-portal
     restart: unless-stopped
     cap_drop:
@@ -170,7 +172,7 @@ services:
         tag: "portal"
 
   jobservice:
-    image: goharbor/harbor-jobservice:v2.12.2
+    image: goharbor/harbor-jobservice:v2.16.0
     container_name: harbor-jobservice
     env_file:
       - /var/docker/harbor/harbor/common/config/jobservice/env
@@ -199,7 +201,7 @@ services:
         syslog-address: "tcp://localhost:1514"
         tag: "jobservice"
   redis:
-    image: goharbor/redis-photon:v2.12.2
+    image: goharbor/valkey-photon:v2.16.0
     container_name: redis
     restart: unless-stopped
     cap_drop:
@@ -220,7 +222,7 @@ services:
         syslog-address: "tcp://localhost:1514"
         tag: "redis"
   proxy:
-    image: goharbor/nginx-photon:v2.12.2
+    image: goharbor/nginx-photon:v2.16.0
     container_name: nginx
     restart: unless-stopped
     cap_drop:

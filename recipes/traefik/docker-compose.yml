@@ -1,10 +1,10 @@
 services:
   traefik:
-    image: traefik:v2.9
+    image: traefik:v3.8.0
     command:
       - --global.sendAnonymousUsage=false
       - --global.checkNewVersion=false
-      - --log.level=${TRAEFIK_LOG_LEVEL}
+      - --log.level=INFO
       - --accesslog=true
       - --entrypoints.web.address=:80
       - --entrypoints.web.forwardedHeaders.trustedips=${TRUSTED_IPS}
@@ -38,8 +38,8 @@ services:
       - traefik.http.middlewares.https-redirect.redirectscheme.scheme=https
       - traefik.http.middlewares.https-redirect.redirectscheme.permanent=true
       # Optional dashboard source restriction:
-      # - traefik.http.middlewares.ipwhitelist.ipwhitelist.sourcerange=${IP_WHITELIST}
-      # - traefik.http.routers.traefik-dashboard.middlewares=traefik-dashboard-auth,ipwhitelist
+      # - traefik.http.middlewares.ipallowlist.ipallowlist.sourcerange=${IP_WHITELIST}
+      # - traefik.http.routers.traefik-dashboard.middlewares=traefik-dashboard-auth,ipallowlist
     security_opt:
       - no-new-privileges:true
     cap_drop:
@@ -49,6 +49,11 @@ services:
     read_only: true
     tmpfs:
       - /tmp
+    healthcheck:
+      test: ["CMD", "traefik", "healthcheck", "--ping"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
     restart: unless-stopped
     networks:
       - traefik

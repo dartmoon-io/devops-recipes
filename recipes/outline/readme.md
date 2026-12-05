@@ -1,7 +1,16 @@
 # Outline (aka Brain)
 
 # Installation
-Simply feed the `docker-compose.yml` to Portainer and define all the environment variables that you will find inside the `.env` file.
+Feed the `docker-compose.yml` to Portainer and define the variables listed in `.env`:
+- `TRAEFIK_HOST`, `SECRET_KEY`, `UTILS_SECRET` (`openssl rand -hex 32`), `DATABASE_PASSWORD` (letters and numbers only).
+- S3 storage (`AWS_*`), Google login (`GOOGLE_CLIENT_ID`/`GOOGLE_CLIENT_SECRET`, at least one auth provider is needed) and SMTP (`SMTP_*`).
+- Create the data folder `/var/docker/outline/volumes/postgres`.
+
+Changes for existing deployments:
+- `DATABASE_USER` and `DATABASE_NAME` are no longer in `.env`: the compose defaults both to `outline`. If your Portainer stack already defines them they keep overriding the defaults, so nothing to do; never change them on an initialised database.
+- `PGSSLMODE`, `AWS_S3_ACL`, `FILE_STORAGE_UPLOAD_MAX_SIZE` and `SMTP_TLS_CIPHERS` are now fixed/removed in the compose: remove them from the Portainer variables.
+- `MAXIMUM_IMPORT_SIZE` (deprecated) was replaced by `FILE_STORAGE_IMPORT_MAX_SIZE`; it now limits document imports only, workspace imports use Outline's own default.
+- The `redis.conf` mount was removed (the file was never in the repo and relative mounts do not work in Portainer): Redis runs with its defaults, fine for Outline's cache and queues.
 
 # S3 Bucket
 Outline needs a special configuration of the S3 bucket. Inside the `cors.json` you will find this configuration, so you just need to tweak the domain name and then configure your bucket. This is a provider-dependant configuration so follow the documentation of your provider.
@@ -44,3 +53,11 @@ aws_secret_access_key = XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX
 ```bash
 aws s3api put-bucket-cors --bucket BUCKETNAME --cors-configuration file://cors.json
 ```
+
+# Upgrading from 1.1.0
+Outline 1.12.0 compacted all migrations older than 1.3.0, so databases created by older versions fail to migrate. Upgrade in two steps:
+
+1. Set the image to `outlinewiki/outline:1.10.1`, deploy and wait for the migrations to finish (check the container logs).
+2. Set the image to `outlinewiki/outline:1.13.0` and redeploy.
+
+Back up PostgreSQL first (`pg_dump`). Redis was bumped from 7.0.9 to 8.12.1 (it only holds cache/queues). PostgreSQL stays on 15.

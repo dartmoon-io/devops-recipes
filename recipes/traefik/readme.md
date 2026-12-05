@@ -9,9 +9,12 @@ docker network create traefik
 
 2. Fill `.env` values:
 - `LETSENCRYPT_ACME_EMAIL`
-- `TRUSTED_IPS`
 - `TRAEFIK_DASHBOARD_HOST`
-- `TRAEFIK_DASHBOARD_AUTH` (htpasswd format)
+- `TRAEFIK_DASHBOARD_AUTH` (required, htpasswd format: `htpasswd -nbB admin '<password>'`; in Portainer paste it as-is, do not double the `$`)
+- `TRUSTED_IPS` (default is the Cloudflare IP ranges; change it if you use another CDN or none)
+- `IP_WHITELIST` (optional, only used by the commented `ipallowlist` labels)
+
+Existing deployments: `TRAEFIK_LOG_LEVEL` was removed (hardcoded to `INFO`); the stack now has a healthcheck based on the ping endpoint.
 
 3. Deploy stack via Portainer.
 
@@ -40,7 +43,7 @@ labels:
 ```yaml
 services:
   my-app:
-    image: traefik/whoami:v1.10
+    image: traefik/whoami:v1.12.0
     labels:
       - "traefik.enable=true"
       - "traefik.http.routers.my-app.rule=Host(`${TRAEFIK_HOST}`)"
@@ -60,3 +63,10 @@ networks:
 ```
 
 See the root `README.MD` for the global Docker Compose standard.
+
+## Upgrading from v2.9 (v3)
+- Pinned to `traefik:v3.8.0`; the static flags used here are unchanged in v3.
+- The `ipwhitelist` middleware is now `ipallowlist` (optional dashboard restriction; the `IP_WHITELIST` env var name is unchanged).
+- Router rules use the v3 syntax by default: `Headers`/`HeadersRegexp` are now `Header`/`HeaderRegexp`, `HostHeader` is removed (use `Host`), `PathPrefix` is no longer a regex, and `{name}` placeholders in `Path`/`PathPrefix` need `PathRegexp`. Plain `Host(...)` rules (used by all recipes) are unaffected.
+- Docker provider requires Docker Engine 19.03 or later.
+- Any other recipe still using `ipwhitelist` must be renamed to `ipallowlist`, or its router will fail to resolve the middleware.

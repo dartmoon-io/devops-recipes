@@ -1,11 +1,11 @@
 services:
   roundcube:
-    image: roundcube/roundcubemail:1.6.2-apache
+    image: roundcube/roundcubemail:1.7.7-apache
     environment:
       - ROUNDCUBEMAIL_DEFAULT_HOST=${ROUNDCUBEMAIL_DEFAULT_HOST}
-      - ROUNDCUBEMAIL_DEFAULT_PORT=${ROUNDCUBEMAIL_DEFAULT_PORT}
+      - ROUNDCUBEMAIL_DEFAULT_PORT=993
       - ROUNDCUBEMAIL_SMTP_SERVER=${ROUNDCUBEMAIL_SMTP_SERVER}
-      - ROUNDCUBEMAIL_SMTP_PORT=${ROUNDCUBEMAIL_SMTP_PORT}
+      - ROUNDCUBEMAIL_SMTP_PORT=587
     volumes:
       - /var/docker/roundcube/volumes/config:/var/roundcube/config
       - /var/docker/roundcube/volumes/db:/var/roundcube/db

@@ -1,8 +1,25 @@
 services:
   mailserver:
-    image: ghcr.io/docker-mailserver/docker-mailserver:15.0
-    env_file:
-      - stack.env
+    image: ghcr.io/docker-mailserver/docker-mailserver:17.0.0
+    # DMS needs a fully qualified hostname (also used to find the certificate in acme.json)
+    hostname: ${MAIL_HOSTNAME}
+    # Only settings that differ from the image defaults are set here.
+    # Every other option: https://docker-mailserver.github.io/docker-mailserver/latest/config/environment/
+    environment:
+      SSL_TYPE: letsencrypt
+      POSTMASTER_ADDRESS: ${POSTMASTER_ADDRESS}
+      RELAY_HOST: ${RELAY_HOST:-}
+      RELAY_PORT: ${RELAY_PORT:-587}
+      RELAY_USER: ${RELAY_USER:-}
+      RELAY_PASSWORD: ${RELAY_PASSWORD:-}
+    volumes:
+      - /var/docker/docker-mailserver/volumes/data:/var/mail
+      - /var/docker/docker-mailserver/volumes/state:/var/mail-state
+      - /var/docker/docker-mailserver/volumes/logs:/var/log/mail
+      - /var/docker/docker-mailserver/volumes/config:/tmp/docker-mailserver
+      - /etc/localtime:/etc/localtime:ro
+      # Certificates issued by Traefik (read by DMS for the hostname, see `whoami` below)
+      - /var/docker/traefik/volumes/letsencrypt/acme.json:/etc/letsencrypt/acme.json:ro
     # More information about the mail-server ports:
     # https://docker-mailserver.github.io/docker-mailserver/latest/config/security/understanding-the-ports/
     # To avoid conflicts with yaml base-60 float, DO NOT remove the quotation marks.
@@ -12,21 +29,31 @@ services:
       - "465:465"  # ESMTP (implicit TLS)
       - "587:587"  # ESMTP (explicit TLS => STARTTLS)
       - "993:993"  # IMAP4 (implicit TLS)
-    volumes:
-      - /var/docker/docker-mailserver/volumes/data:/var/mail
-      - /var/docker/docker-mailserver/volumes/state:/var/mail-state
-      - /var/docker/docker-mailserver/volumes/logs:/var/log/mail
-      - /var/docker/docker-mailserver/volumes/config:/tmp/docker-mailserver
-      - /etc/localtime:/etc/localtime:ro
-      # Mount the acme.json file from traefik to the mailserver container
-      # - /var/docker/traefik/volumes/letsencrypt/acme.json:/etc/letsencrypt/acme.json:ro
     restart: unless-stopped
     stop_grace_period: 1m
     # Uncomment if using `ENABLE_FAIL2BAN=1`:
     # cap_add:
     #   - NET_ADMIN
-    healthcheck:
-      test: "ss --listening --tcp | grep -P 'LISTEN.+:smtp' || exit 1"
-      timeout: 3s
-      retries: 0
+    # NOTE: since v16 the image ships its own `HEALTHCHECK` (`dms-healthcheck`), no override needed.
 
+  # Helper only used to make Traefik request the certificate for the mail hostname
+  # (Traefik issues certificates only for routers that exist; DMS reads the result from acme.json).
+  whoami:
+    image: traefik/whoami:v1.12.0
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.mailserver.rule=Host(`${MAIL_HOSTNAME}`)"
+      - "traefik.http.routers.mailserver.entrypoints=web"
+      - "traefik.http.routers.mailserver.middlewares=https-redirect"
+      - "traefik.http.routers.mailserver-secure.rule=Host(`${MAIL_HOSTNAME}`)"
+      - "traefik.http.routers.mailserver-secure.entrypoints=websecure"
+      - "traefik.http.routers.mailserver-secure.tls.certresolver=letsencrypt"
+      - "traefik.http.services.mailserver-secure.loadbalancer.server.port=80"
+      - "traefik.http.services.mailserver-secure.loadbalancer.server.scheme=http"
+    restart: unless-stopped
+    networks:
+      - traefik
+
+networks:
+  traefik:
+    external: true

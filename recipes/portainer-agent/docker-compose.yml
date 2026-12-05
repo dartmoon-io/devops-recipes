@@ -1,12 +1,12 @@
 services:
   portainer-agent:
-    image: portainer/agent:2.25.1
+    image: portainer/agent:2.45.4
     container_name: portainer-agent
     environment:
-      - EDGE=${EDGE}
+      - EDGE=1
       - EDGE_ID=${EDGE_ID}
       - EDGE_KEY=${EDGE_KEY}
-      - EDGE_INSECURE_POLL=${EDGE_INSECURE_POLL}
+      - EDGE_INSECURE_POLL=1
     volumes:
       - "/var/run/docker.sock:/var/run/docker.sock"
       - "/var/lib/docker/volumes:/var/lib/docker/volumes"

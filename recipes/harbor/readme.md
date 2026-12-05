@@ -2,8 +2,8 @@
 
 ## Installation
 1. Download the Harbor installer into `/var/docker/harbor/harbor`:
-   <https://goharbor.io/docs/2.12.0/install-config/download-installer/>
-2. Create required folders:
+   <https://goharbor.io/docs/2.16.0/install-config/download-installer/>
+2. Set `TRAEFIK_HOST` in `.env` (e.g. `harbor.yourdomain.ext`) and create required folders:
 
 ```bash
 mkdir -p /var/docker/harbor/data /var/docker/harbor/log
@@ -41,13 +41,13 @@ storage_service:
 ./install.sh
 ```
 
-6. Edit generated `docker-compose.yml`:
+6. Edit generated `docker-compose.yml` (the cache service is `valkey-photon` since v2.16, still named `redis`):
 - Replace `./common` with `/var/docker/harbor/harbor/common`.
 - Update `proxy` service and add Traefik labels/network:
 
 ```yaml
 proxy:
-  image: goharbor/nginx-photon:v2.12.2
+  image: goharbor/nginx-photon:v2.16.0
   container_name: nginx
   restart: unless-stopped
   cap_drop:
@@ -97,3 +97,21 @@ networks:
 ```bash
 docker compose up -d
 ```
+
+## Upgrading from v2.12.x
+Harbor `v2.16.0` changes: the cache service image is now `goharbor/valkey-photon` (replaces `redis-photon`), the `registry` service reads `common/config/registry/env`, and `harbor-db` is upgraded from PostgreSQL 15 to 18 automatically on first start (`pg_upgrade`, data is kept in a `pg18` subfolder, do not roll back without a backup).
+The official upgrade guide only covers v2.14.0 and later, so upgrade step by step: `v2.12.2` -> `v2.14.6` -> `v2.16.0`.
+
+For each step:
+1. Stop the stack in Portainer and back up `/var/docker/harbor/harbor` and `/var/docker/harbor/data/database` (`cp -a`).
+2. Download the installer of the target version into a new folder (same links as above, with the target version) and copy the old `harbor.yml` there.
+3. Migrate `harbor.yml` (the `prepare` image rewrites it to the new schema):
+
+```bash
+docker run -it --rm -v /:/hostfs goharbor/prepare:<version> migrate -i /path/to/harbor.yml
+```
+
+4. Move the migrated `harbor.yml` into `/var/docker/harbor/harbor`, replace the installer files there, run `./install.sh` once, then do not start Harbor but redo step 6 of the installation (compose rewrite).
+5. Update the stack in Portainer with the new `docker-compose.yml`. Core applies the DB schema migration on startup: check `harbor-core` logs.
+
+Docs: <https://goharbor.io/docs/2.16.0/administration/upgrade/>

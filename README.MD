@@ -87,6 +87,15 @@ For web-exposed services:
 Use the Traefik templates in:
 - `recipes/traefik/readme.md`
 
+### `.env` rules
+The recipe `.env` is the template of the variables to define in Portainer.
+- Keep only values the operator must personalize: domains (`TRAEFIK_HOST`), secrets, external endpoints/credentials (SMTP, S3, OAuth) and deployment-specific choices (timezone, admin emails).
+- Static values (internal hosts/ports, app mode, log level, feature flags, values derived from `TRAEFIK_HOST`) are hardcoded in `docker-compose.yml`.
+- Internal DB names/users are set in the compose as `${VAR:-default}`, so existing stacks that still define them keep working.
+- Placeholders: `<service>.yourdomain.ext` for domains; secrets are left empty with a comment explaining how to generate them.
+- Comments go on their own line (no inline `KEY=value # comment`); avoid quotes unless required.
+- Do not use relative bind mounts (`./file`): Portainer web-editor stacks cannot resolve them. Use absolute paths under `/var/docker/<service>/`.
+
 ## Installation
 ### Install Portainer
 1. Copy `recipes/portainer/docker-compose.yml` and `.env` to the host.

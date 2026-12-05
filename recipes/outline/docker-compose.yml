@@ -1,12 +1,12 @@
 services:
   outline:
-    image: outlinewiki/outline:1.1.0
+    image: outlinewiki/outline:1.13.0
     environment:
       - NODE_ENV=production
       - SECRET_KEY=${SECRET_KEY}
       - UTILS_SECRET=${UTILS_SECRET}
-      - DATABASE_URL=postgres://${DATABASE_USER}:${DATABASE_PASSWORD}@postgres:5432/${DATABASE_NAME}
-      - PGSSLMODE=${PGSSLMODE}
+      - DATABASE_URL=postgres://${DATABASE_USER:-outline}:${DATABASE_PASSWORD}@postgres:5432/${DATABASE_NAME:-outline}
+      - PGSSLMODE=disable
       - REDIS_URL=redis://redis:6379
       - URL=https://${TRAEFIK_HOST}
       - PORT=3000
@@ -16,25 +16,24 @@ services:
       - AWS_S3_ACCELERATE_URL=${AWS_S3_ACCELERATE_URL}
       - AWS_S3_UPLOAD_BUCKET_URL=${AWS_S3_UPLOAD_BUCKET_URL}
       - AWS_S3_UPLOAD_BUCKET_NAME=${AWS_S3_UPLOAD_BUCKET_NAME}
-      - AWS_S3_FORCE_PATH_STYLE=${AWS_S3_FORCE_PATH_STYLE}
-      - AWS_S3_ACL=${AWS_S3_ACL}
-      - FILE_STORAGE_UPLOAD_MAX_SIZE=${FILE_STORAGE_UPLOAD_MAX_SIZE}
+      - AWS_S3_FORCE_PATH_STYLE=${AWS_S3_FORCE_PATH_STYLE:-false}
+      - AWS_S3_ACL=private
+      - FILE_STORAGE_UPLOAD_MAX_SIZE=26214400
+      - FILE_STORAGE_IMPORT_MAX_SIZE=5120000
       - GOOGLE_CLIENT_ID=${GOOGLE_CLIENT_ID}
       - GOOGLE_CLIENT_SECRET=${GOOGLE_CLIENT_SECRET}
       - CDN_URL=https://${TRAEFIK_HOST}
       - FORCE_HTTPS=true
       - ENABLE_UPDATES=false
       - WEB_CONCURRENCY=1
-      - MAXIMUM_IMPORT_SIZE=5120000
       - LOG_LEVEL=info
       - SMTP_HOST=${SMTP_HOST}
-      - SMTP_PORT=${SMTP_PORT}
+      - SMTP_PORT=${SMTP_PORT:-587}
       - SMTP_USERNAME=${SMTP_USERNAME}
       - SMTP_PASSWORD=${SMTP_PASSWORD}
       - SMTP_FROM_EMAIL=${SMTP_FROM_EMAIL}
       - SMTP_REPLY_EMAIL=${SMTP_REPLY_EMAIL}
-      - SMTP_TLS_CIPHERS=${SMTP_TLS_CIPHERS}
-      - SMTP_SECURE=${SMTP_SECURE}
+      - SMTP_SECURE=${SMTP_SECURE:-false}
       - DEFAULT_LANGUAGE=it_IT
       - RATE_LIMITER_ENABLED=true
       - RATE_LIMITER_REQUESTS=1000
@@ -49,38 +48,37 @@ services:
       - "traefik.http.routers.outline-secure.tls.certresolver=letsencrypt"
       - "traefik.http.services.outline-secure.loadbalancer.server.port=3000"
       - "traefik.http.services.outline-secure.loadbalancer.server.scheme=http"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
     restart: unless-stopped
     networks:
       - traefik
       - outline
-    depends_on:
-      - postgres
-      - redis
 
   redis:
-    image: redis:7.0.9
-    volumes:
-      - ./redis.conf:/redis.conf
-    command: ["redis-server", "/redis.conf"]
-    restart: unless-stopped
+    image: redis:8.12.1
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 10s
       timeout: 30s
       retries: 3
+    restart: unless-stopped
     networks:
       - outline
 
   postgres:
-    image: postgres:15.2
+    image: postgres:15.20
     environment:
-      - POSTGRES_USER=${DATABASE_USER}
+      - POSTGRES_USER=${DATABASE_USER:-outline}
       - POSTGRES_PASSWORD=${DATABASE_PASSWORD}
-      - POSTGRES_DB=${DATABASE_NAME}
+      - POSTGRES_DB=${DATABASE_NAME:-outline}
     volumes:
       - "/var/docker/outline/volumes/postgres:/var/lib/postgresql/data"
     healthcheck:
-      test: ["CMD", "pg_isready"]
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
       interval: 30s
       timeout: 20s
       retries: 3
