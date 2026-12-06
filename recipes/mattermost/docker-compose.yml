@@ -1,11 +1,63 @@
 services:
   mattermost:
-    image: mattermost/mattermost-enterprise-edition:12.1.1
+    # Mostlymatter with the mattermost-oidc plugin, built by Compose (see readme): the official Mattermost image (web
+    # client, mmctl, healthcheck, prepackaged plugins) with its server binary replaced by the Mostlymatter binary of
+    # the same version (minisign signature verified) and the plugin bundle baked in (SHA-256 verified). A small
+    # entrypoint copies the bundle into the file store, from which Mattermost installs it, then starts the server.
+    # To upgrade, change the versions in the build args and in the image tag
+    image: mostlymatter:12.1.1-oidc-0.8.1
+    build:
+      args:
+        MOSTLYMATTER_VERSION: 12.1.1
+        OIDC_PLUGIN_VERSION: 0.8.1
+        OIDC_PLUGIN_SHA256: 3d61a06c5431e40eb6c928670e4a60a06b6b57a6ebeb2c8e9170549b5cccde9d
+      # Also here: Portainer's embedded Compose ignores the service `platform` when it builds
+      platforms:
+        - linux/amd64
+      dockerfile_inline: |
+        # check=skip=InvalidDefaultArgInFrom
+        ARG MOSTLYMATTER_VERSION
+        FROM alpine:3.22.8 AS fetch
+        ARG MOSTLYMATTER_VERSION
+        ARG OIDC_PLUGIN_VERSION
+        ARG OIDC_PLUGIN_SHA256
+        RUN apk add --no-cache minisign busybox-static \
+         && wget -qO /mostlymatter "https://packages.framasoft.org/projects/mostlymatter/mostlymatter-amd64-v$${MOSTLYMATTER_VERSION}" \
+         && wget -qO /mostlymatter.minisig "https://packages.framasoft.org/projects/mostlymatter/mostlymatter-amd64-v$${MOSTLYMATTER_VERSION}.minisig" \
+         && minisign -Vm /mostlymatter -x /mostlymatter.minisig -P RWSoFpHRlDgrwN2JmiT+JoV2nQBDzvhOgk4GGdmpzGRuhSRD4/F81JX3 | tee /verify.txt \
+         && grep -Eq "file:mostlymatter-amd64-v$${MOSTLYMATTER_VERSION}([[:space:]]|$$)" /verify.txt \
+         && wget -qO /mattermost-oidc.tar.gz "https://github.com/server-camp/mattermost-oidc-plugin/releases/download/v$${OIDC_PLUGIN_VERSION}/mattermost-oidc-$${OIDC_PLUGIN_VERSION}.tar.gz" \
+         && echo "$${OIDC_PLUGIN_SHA256}  /mattermost-oidc.tar.gz" | sha256sum -c
+        FROM mattermost/mattermost-enterprise-edition:$${MOSTLYMATTER_VERSION}
+        COPY --from=fetch --chmod=0755 /mostlymatter /mattermost/bin/mattermost
+        COPY --from=fetch --chmod=0755 /bin/busybox.static /opt/oidc/busybox
+        COPY --from=fetch --chmod=0644 /mattermost-oidc.tar.gz /opt/oidc/mattermost-oidc.tar.gz
+        COPY --chmod=0755 <<'EOF' /opt/oidc/entrypoint
+        #!/opt/oidc/busybox sh
+        # Puts the baked mattermost-oidc bundle in the Mattermost file store (local storage), then starts the server
+        set -eu
+        bb=/opt/oidc/busybox
+        dir=/mattermost/data/plugins
+        $$bb mkdir -p "$$dir"
+        if ! $$bb cmp -s /opt/oidc/mattermost-oidc.tar.gz "$$dir/mattermost-oidc.tar.gz"; then
+          $$bb cp /opt/oidc/mattermost-oidc.tar.gz "$$dir/mattermost-oidc.tar.gz.tmp"
+          $$bb mv "$$dir/mattermost-oidc.tar.gz.tmp" "$$dir/mattermost-oidc.tar.gz"
+          echo "mattermost-oidc bundle placed in the file store"
+        fi
+        exec "$$@"
+        EOF
+        ENTRYPOINT ["/opt/oidc/entrypoint"]
+        CMD ["/mattermost/bin/mattermost"]
+    # The official image is published for linux/amd64 only
+    platform: linux/amd64
+    pull_policy: build
     environment:
       - TZ=${TZ:-UTC}
       - MM_SQLSETTINGS_DATASOURCE=postgres://${DATABASE_USER:-mattermost}:${DATABASE_PASSWORD:?DATABASE_PASSWORD is required}@postgres:5432/${DATABASE_NAME:-mattermost}?sslmode=disable&connect_timeout=10
       - MM_SERVICESETTINGS_SITEURL=https://${TRAEFIK_HOST}
       - MM_LOGSETTINGS_CONSOLELEVEL=INFO
+      # Google SSO: client secret read by the mattermost-oidc plugin (see readme)
+      - MM_OIDC_CLIENT_SECRET=${OIDC_CLIENT_SECRET:-}
     volumes:
       - "/var/docker/mattermost/volumes/config:/mattermost/config:rw"
       - "/var/docker/mattermost/volumes/data:/mattermost/data:rw"
@@ -28,6 +80,32 @@ services:
     pids_limit: 200
     tmpfs:
       - /tmp
+    restart: unless-stopped
+    networks:
+      - traefik
+      - mattermost
+
+  # Native mobile app only: advertises the plugin's login button to the app and sends the app's SSO entry point to
+  # the plugin. Built by Compose from the plugin's release commit; Traefik routes only these two requests here
+  mobile-bridge:
+    image: mattermost-oidc-mobile-bridge:0.8.1
+    build:
+      context: https://github.com/server-camp/mattermost-oidc-plugin.git#8b3fe282eb14e90563a99db6ff7ce072aec67de6:mobile-bridge
+    pull_policy: build
+    environment:
+      - UPSTREAM=http://mattermost:8065
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.mobile-bridge-secure.rule=Host(`${TRAEFIK_HOST}`) && (Path(`/oauth/openid/mobile_login`) || (Path(`/api/v4/config/client`) && HeaderRegexp(`User-Agent`, `Mattermost Mobile/`)))"
+      - "traefik.http.routers.mobile-bridge-secure.priority=100"
+      - "traefik.http.routers.mobile-bridge-secure.entrypoints=websecure"
+      - "traefik.http.routers.mobile-bridge-secure.tls.certresolver=letsencrypt"
+      - "traefik.http.services.mobile-bridge-secure.loadbalancer.server.port=8066"
+    depends_on:
+      - mattermost
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
     restart: unless-stopped
     networks:
       - traefik
