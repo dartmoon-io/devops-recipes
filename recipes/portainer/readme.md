@@ -21,10 +21,16 @@ ssh -L 9443:localhost:9443 ubuntu@<server>
 ## Security
 Portainer mounts the Docker socket: a Portainer administrator, or anyone who takes over the UI, is root on this host and on every host running an agent. Protect it accordingly.
 
-- **Published ports `8000` (Edge tunnel) and `9443` (UI, self-signed certificate)** are published on all interfaces because the local Edge agent reaches them through `host.docker.internal`. They must NOT be reachable from the Internet: the firewall in the root README drops them as long as you never `ufw allow` them. Use the Traefik domain (or the SSH tunnel above) instead. Exception: Edge agents on *other* hosts that use the tunnel need `8000` from their IP only (`sudo ufw allow from <agent-ip> to any port 8000 proto tcp`). Verify from an external machine: `nc -vz <server-ip> 9443` and `nc -vz <server-ip> 8000` must time out.
+- **Published ports `8000` (Edge tunnel) and `9443` (UI, self-signed certificate)** are published on all interfaces because the local Edge agent reaches them through `host.docker.internal`. They must NOT be reachable from the Internet: the firewall in the root README drops them as long as you never open them to the world. The local agent connects from a Docker bridge network, which UFW's default deny blocks, so allow only the Docker bridge range before the first stack deployment (without this rule, stack deployments through the agent stall; adjust the range if `default-address-pools` is customised; see [Firewall (UFW + Docker)](../../README.MD#firewall-ufw--docker)):
+
+  ```bash
+  sudo ufw allow from 172.16.0.0/12 to any port 8000,9443 proto tcp comment 'Portainer: local agent (Docker bridges only)'
+  ```
+
+  Use the Traefik domain (or the SSH tunnel above) instead of the published ports. Exception: Edge agents on *other* hosts that use the tunnel need `8000` from their IP only (`sudo ufw allow from <agent-ip> to any port 8000 proto tcp`). Verify from an external machine: `nc -vz <server-ip> 9443` and `nc -vz <server-ip> 8000` must time out.
 - **Restrict the UI to known IPs** when possible: uncomment the `ipallowlist` labels here and define the `ipallowlist` middleware in `recipes/traefik` (behind Cloudflare also set `ipstrategy.depth`).
 - **Enable 2FA / SSO** for every Portainer user and keep the number of administrators minimal; use the `internal-auth` page only for emergencies.
-- **Traefik backend (to verify on the live server)**: the Traefik labels send traffic to port `9443` over HTTPS. Traefik verifies backend certificates by default (`serversTransport.insecureSkipVerify=false`) and Portainer's certificate is self-signed, so this only works if the Traefik deployment was customised. Check that `https://<TRAEFIK_HOST>` loads; if it returns `500`/`502`, follow the official recipe (backend port `9000`, plain HTTP on the internal `traefik` network) instead of disabling verification globally.
+- **Traefik backend**: the Traefik labels send traffic to the internal port `9000` over plain HTTP on the private `traefik` network, which is never published. Traefik verifies backend certificates by default and Portainer's port `9443` certificate is self-signed, so pointing the labels at `9443` over HTTPS returns `502`. Port `9443` is used only for the SSH tunnel and the local agent; do not disable certificate verification globally.
 
 ## Backup
 - Everything (users, settings, stacks, Edge keys) is in `/var/docker/portainer/volumes/data`, covered by the Borg backup (`tools/borg`). It contains secrets (stack variables, registry credentials): keep the Borg repository encrypted.
