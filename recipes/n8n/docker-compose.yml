@@ -1,22 +1,20 @@
 x-shared: &shared
   image: n8nio/n8n:3.4.4
-  environment:
-    - DB_TYPE=postgresdb
-    - DB_POSTGRESDB_HOST=postgres
-    - DB_POSTGRESDB_PORT=5432
-    - DB_POSTGRESDB_DATABASE=${POSTGRES_DB:-n8n}
-    - DB_POSTGRESDB_USER=${POSTGRES_NON_ROOT_USER:-n8nu}
-    - DB_POSTGRESDB_PASSWORD=${POSTGRES_NON_ROOT_PASSWORD:?POSTGRES_NON_ROOT_PASSWORD is required}
-    - EXECUTIONS_MODE=queue
-    - QUEUE_BULL_REDIS_HOST=redis
-    - QUEUE_HEALTH_CHECK_ACTIVE=true
-    - N8N_ENCRYPTION_KEY=${ENCRYPTION_KEY:?ENCRYPTION_KEY is required}
-    - N8N_GIT_NODE_DISABLE_BARE_REPOS=true
-    - N8N_BLOCK_ENV_ACCESS_IN_NODE=false
-    - N8N_ENFORCE_SETTINGS_FILE_PERMISSIONS=true
-    - WEBHOOK_URL=https://${TRAEFIK_HOST}/
-    - N8N_PROXY_HOPS=1
-    - GENERIC_TIMEZONE=${GENERIC_TIMEZONE}
+  environment: &shared-env
+    DB_TYPE: postgresdb
+    DB_POSTGRESDB_HOST: postgres
+    DB_POSTGRESDB_DATABASE: ${POSTGRES_DB:-n8n}
+    DB_POSTGRESDB_USER: ${POSTGRES_NON_ROOT_USER:-n8nu}
+    DB_POSTGRESDB_PASSWORD: ${POSTGRES_NON_ROOT_PASSWORD:?POSTGRES_NON_ROOT_PASSWORD is required}
+    EXECUTIONS_MODE: queue
+    QUEUE_BULL_REDIS_HOST: redis
+    N8N_ENCRYPTION_KEY: ${ENCRYPTION_KEY:?ENCRYPTION_KEY is required}
+    # External task runners (see readme): only the worker runs Code nodes in queue mode
+    N8N_RUNNERS_MODE: external
+    N8N_RUNNERS_AUTH_TOKEN: ${RUNNERS_AUTH_TOKEN:?RUNNERS_AUTH_TOKEN is required}
+    N8N_WEBHOOK_URL: https://${TRAEFIK_HOST}/
+    N8N_PROXY_HOPS: 2
+    GENERIC_TIMEZONE: ${GENERIC_TIMEZONE:-UTC}
   volumes:
     - /var/docker/n8n/volumes/n8n:/home/node/.n8n
 
@@ -58,19 +56,21 @@ services:
     <<: *shared
     labels:
       - "traefik.enable=true"
-      - "traefik.http.routers.n8n.rule=Host(`${TRAEFIK_HOST}`)"
-      - "traefik.http.routers.n8n.entrypoints=web"
-      - "traefik.http.routers.n8n.middlewares=https-redirect"
       - "traefik.http.routers.n8n-secure.rule=Host(`${TRAEFIK_HOST}`)"
       - "traefik.http.routers.n8n-secure.entrypoints=websecure"
       - "traefik.http.routers.n8n-secure.tls.certresolver=letsencrypt"
       - "traefik.http.services.n8n-secure.loadbalancer.server.port=5678"
-      - "traefik.http.services.n8n-secure.loadbalancer.server.scheme=http"
     depends_on:
       redis:
         condition: service_healthy
       postgres:
         condition: service_healthy
+    healthcheck:
+      test: ['CMD', 'wget', '-q', '-O', '/dev/null', 'http://127.0.0.1:5678/healthz/readiness']
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 60s
     restart: unless-stopped
     networks:
       - n8n
@@ -79,8 +79,39 @@ services:
   n8n-worker:
     <<: *shared
     command: worker
+    environment:
+      <<: *shared-env
+      QUEUE_HEALTH_CHECK_ACTIVE: true
+      # Task broker reachable by the runner container (internal n8n network only, never published)
+      N8N_RUNNERS_BROKER_LISTEN_ADDRESS: 0.0.0.0
     depends_on:
+      n8n:
+        condition: service_healthy
+    healthcheck:
+      test: ['CMD', 'wget', '-q', '-O', '/dev/null', 'http://127.0.0.1:5678/healthz/readiness']
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+    restart: unless-stopped
+    networks:
       - n8n
+
+  n8n-runner:
+    image: n8nio/runners:3.4.4
+    environment:
+      N8N_RUNNERS_TASK_BROKER_URI: http://n8n-worker:5679
+      N8N_RUNNERS_AUTH_TOKEN: ${RUNNERS_AUTH_TOKEN:?RUNNERS_AUTH_TOKEN is required}
+      GENERIC_TIMEZONE: ${GENERIC_TIMEZONE:-UTC}
+    depends_on:
+      n8n-worker:
+        condition: service_healthy
+    healthcheck:
+      test: ['CMD', 'wget', '-q', '-O', '/dev/null', 'http://127.0.0.1:5680/healthz']
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
     restart: unless-stopped
     networks:
       - n8n

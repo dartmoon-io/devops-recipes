@@ -24,7 +24,11 @@ services:
       - --ping=true
       # Security headers on every HTTPS router (middleware defined in the labels below)
       - --entrypoints.websecure.http.middlewares=security-headers@docker
-      - --certificatesresolvers.letsencrypt.acme.tlschallenge=true
+      # HTTP-01 on port 80: works through the Cloudflare proxy (TLS-ALPN-01 does not, Cloudflare terminates TLS)
+      # as long as Cloudflare does not force HTTPS on /.well-known/acme-challenge/ (see readme). No API token needed.
+      - --certificatesresolvers.letsencrypt.acme.httpchallenge.entrypoint=web
+      # Test without rate limits (certificates are not trusted): add and delete acme.json afterwards
+      # - --certificatesresolvers.letsencrypt.acme.caserver=https://acme-staging-v02.api.letsencrypt.org/directory
       - --certificatesresolvers.letsencrypt.acme.email=${LETSENCRYPT_ACME_EMAIL}
       - --certificatesresolvers.letsencrypt.acme.storage=/letsencrypt/acme.json
     ports:
@@ -38,13 +42,15 @@ services:
       # Load these labels even while the healthcheck is "starting"/"unhealthy": the security-headers middleware
       # is used by every HTTPS router, without it they would all return 404 until Traefik is healthy
       - traefik.docker.allownonrunning=true
+      # Deprecated, kept only for stacks deployed from older recipes that still reference it (HTTP is redirected
+      # by the web entrypoint, see readme "Standard labels pattern"); remove once no stack uses it
       - traefik.http.middlewares.https-redirect.redirectscheme.scheme=https
       - traefik.http.middlewares.https-redirect.redirectscheme.permanent=true
       # HSTS without includeSubDomains/preload (other subdomains of the zone may not be served by this host).
       # Only HSTS and nosniff: apps either do not set them or set the same value, so no stricter app header is overridden.
       - traefik.http.middlewares.security-headers.headers.stsSeconds=31536000
       - traefik.http.middlewares.security-headers.headers.contentTypeNosniff=true
-      # Optional source restriction, for an optional public dashboard router (see readme):
+      # Optional source restriction (Portainer, optional public dashboard router; see readme):
       # - traefik.http.middlewares.ipallowlist.ipallowlist.sourcerange=${IP_WHITELIST}
       # Behind Cloudflare (or another proxy) also add, otherwise the proxy IP is matched instead of the client IP:
       # - traefik.http.middlewares.ipallowlist.ipallowlist.ipstrategy.depth=1
@@ -72,16 +78,13 @@ services:
       - traefik
       - socket-proxy
 
-  # Read-only Docker API for Traefik: only GET on containers/events/version/ping, no POST.
+  # Read-only Docker API for Traefik: only GET on containers/events/version/ping, no POST
+  # (events, ping, version and POST=0 are the image defaults, only CONTAINERS is enabled here).
   # Traefik is internet-facing; with the raw socket (even :ro) a Traefik compromise is root on the host.
   socket-proxy:
     image: lscr.io/linuxserver/socket-proxy:3.4.9
     environment:
       - CONTAINERS=1
-      - EVENTS=1
-      - PING=1
-      - VERSION=1
-      - POST=0
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock:ro
     security_opt:

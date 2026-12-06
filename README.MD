@@ -46,7 +46,7 @@ sudo passwd -S ubuntu   # second field must be L (locked) or NP (no password)
 
 Rollback: from the open session, set a password first (`sudo passwd ubuntu`), then `sudo rm /etc/sudoers.d/90-ubuntu`. Removing the rule while the user has no password leaves `ubuntu` without sudo.
 
-On Ubuntu 26.04 `sudo` is provided by sudo-rs (`/usr/lib/cargo/bin/sudo`); classic sudo is available as the `sudo.ws` alternative. `/etc/sudoers.d/90-ubuntu` and `visudo -c` work unchanged. After an OS upgrade, re-test `sudo -n true` and `visudo -c` from a new session **before rebooting**. Fallback: `sudo update-alternatives --set sudo <path-to-sudo.ws>`.
+On Ubuntu 26.04 `sudo` is provided by sudo-rs (`/usr/lib/cargo/bin/sudo`); classic sudo is available as the `sudo.ws` alternative. `/etc/sudoers.d/90-ubuntu` and `visudo -c` work unchanged. After an OS upgrade, re-test `sudo -n true` and `visudo -c` from a new session **before rebooting**. Fallback (if the classic `sudo` package is installed): `sudo update-alternatives --set sudo /usr/bin/sudo.ws`, or `sudo.ws -i` for a root shell. sudo-rs rejects some classic settings (for example `Defaults !authenticate`): use `NOPASSWD:` rules, as above.
 
 **Break-glass access:** with every account password-locked, the provider's web console cannot log in. Before any maintenance that touches sshd, UFW, sudo or the OS release, set a temporary strong root password (`sudo passwd root`), store it offline and test it in the console. Afterwards, once `sudo -n true` works from a fresh session, lock it again with `sudo passwd -l root`.
 
@@ -408,7 +408,7 @@ COMMIT
 COMMIT
 ```
 
-5. Install the `before.init` hook. `DOCKER-USER` (owned by Docker) jumps into `ufw-user-input` / `ufw6-user-input`, and ufw cannot delete a chain that is still referenced. So on `stop` (run by `ufw reload`, `ufw disable` and package upgrades) the user chains stay empty and every published port is dropped. The hook flushes `DOCKER-USER` before ufw stops; `after.rules`/`after6.rules` refill it on start. Create `/etc/ufw/before.init` with mode 755:
+5. Install the `before.init` hook. `DOCKER-USER` (owned by Docker) jumps into `ufw-user-input` / `ufw6-user-input`, and ufw cannot delete a chain that is still referenced. So on `stop` (run by `ufw reload`, `ufw disable` and package upgrades; ufw also calls the hook with `flush-all`) the user chains stay empty and every published port is dropped. The hook flushes `DOCKER-USER` before ufw stops; `after.rules`/`after6.rules` refill it on start. Create `/etc/ufw/before.init` with mode 755:
 
 ```bash
 sudo nano /etc/ufw/before.init
@@ -422,7 +422,7 @@ sudo chmod 755 /etc/ufw/before.init
 # so flush DOCKER-USER before ufw stops; after.rules/after6.rules refill it on start.
 set -e
 case "$1" in
-stop)
+stop|flush-all)
     iptables -F DOCKER-USER 2>/dev/null || true
     ip6tables -F DOCKER-USER 2>/dev/null || true
     ;;
@@ -462,12 +462,21 @@ sudo ss -tulpn   # on the server: review every listening service
 
 Ports `8000`, `8080` (Traefik dashboard) and `9443` must be filtered or closed from outside.
 
-These rules rely on Docker's default iptables firewall backend: if Docker is ever switched to the nftables backend (`firewall-backend` in `daemon.json`), `DOCKER-USER` is not used and published ports are public again; re-check with `nmap` after any Docker firewall change.
+These rules rely on Docker's default iptables firewall backend (`iptables` on Ubuntu is the nf_tables variant, `iptables -V` shows `(nf_tables)`; UFW and Docker use the same one). The nftables backend (`firewall-backend` in `daemon.json`) is experimental in Docker 29 and has no `DOCKER-USER` chain: if Docker is ever switched to it, published ports are public again; re-check with `nmap` after any Docker firewall change.
 
 Rollback: remove the block(s) from `after.rules`/`after6.rules` and run `sudo ufw reload` (published ports become public again), or `sudo ufw disable` from the provider console. With the `before.init` hook, `ufw reload` is safe; without it, never reload while the `DOCKER-USER` block is present.
 
 ### Docker repository and hold
-Install Docker Engine from the official Docker repository (<https://docs.docker.com/engine/install/ubuntu/>); download the repository key as described there to `/etc/apt/keyrings/docker.asc`. Then add the repository in deb822 format:
+Install Docker Engine from the official Docker repository (<https://docs.docker.com/engine/install/ubuntu/>, which lists Ubuntu 26.04 `resolute`). Remove the conflicting distribution packages first (nothing is removed if none is installed), then download the repository key:
+
+```bash
+sudo apt remove $(dpkg --get-selections docker.io docker-compose docker-compose-v2 docker-doc docker-buildx podman-docker containerd runc | cut -f1)
+sudo install -m 0755 -d /etc/apt/keyrings
+sudo curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyrings/docker.asc
+sudo chmod a+r /etc/apt/keyrings/docker.asc
+```
+
+Add the repository in deb822 format (`Architectures` is your `dpkg --print-architecture`):
 
 ```txt
 # /etc/apt/sources.list.d/docker.sources
@@ -484,7 +493,7 @@ sudo apt update
 sudo apt install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
 ```
 
-Hold the packages, so that a routine `apt upgrade` never changes the Docker Engine version:
+`docker-ce` recommends `docker-ce-rootless-extras`, so apt installs it too (rootless Docker is not used, see below); that is why it is in the hold list. Hold the packages, so that a routine `apt upgrade` never changes the Docker Engine version:
 
 ```bash
 sudo apt-mark hold docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin docker-ce-rootless-extras
@@ -594,7 +603,6 @@ sudo ausearch -k sshd --start today   # example query
 
 ## Docker Compose standard (mandatory)
 Use this standard for every `docker-compose.yml` in `recipes/`.
-Apply these rules to all recipes in `recipes/`.
 
 ### Global rules
 - Do not use `version:`.
@@ -627,10 +635,8 @@ Inside each service, keep this order when applicable:
 ### Traefik exposure pattern
 For web-exposed services:
 - Always set `traefik.enable=true`.
-- Always define both routers:
-  - `<service>` on `web` + `https-redirect`
-  - `<service>-secure` on `websecure` + TLS certresolver
-- Always define backend port:
+- Define one router, `<service>-secure`, on `websecure` with `tls.certresolver=letsencrypt`. No HTTP router: the `web` entrypoint already redirects every request to HTTPS.
+- Always define backend port (the scheme defaults to `http`, do not set it):
   - `traefik.http.services.<service>-secure.loadbalancer.server.port=<internal_port>`
 - Attach service to external `traefik` network.
 
@@ -649,17 +655,17 @@ The recipe `.env` is the template of the variables to define in Portainer.
 ## Installation
 ### Install Portainer
 1. Copy `recipes/portainer/docker-compose.yml` and `.env` to the host.
-2. Fill `.env` with the domain for this Portainer instance (for example `portainer.yourdomain.io`).
+2. Fill `.env` with the domain for this Portainer instance (for example `portainer.yourdomain.ext`).
 3. Create the Traefik network (required by multiple stacks):
 
 ```bash
-docker network create traefik
+sudo docker network create traefik
 ```
 
 4. Start Portainer:
 
 ```bash
-docker compose up -d
+sudo docker compose up -d
 ```
 
 ### Install Portainer Agent (where stacks run)
@@ -669,14 +675,15 @@ docker compose up -d
 4. Start the agent:
 
 ```bash
-docker compose up -d
+sudo docker compose up -d
 ```
 
 ### Launch Traefik stack
 1. Open Portainer at `https://localhost:9443/#!/internal-auth` through an SSH tunnel (`ssh -L 9443:localhost:9443 ubuntu@<server>`, see [`recipes/portainer`](recipes/portainer/)); port 9443 must never be opened in the firewall.
-2. Create a new stack and paste `recipes/traefik/docker-compose.yml`.
-3. Fill all environment variables from `recipes/traefik/.env`.
-4. Deploy the stack.
+2. In every Cloudflare zone, turn off *Always Use HTTPS* so the HTTP-01 challenge reaches Traefik, see [Certificates (HTTP-01 through Cloudflare)](recipes/traefik/readme.md#certificates-http-01-through-cloudflare).
+3. Create a new stack and paste `recipes/traefik/docker-compose.yml`.
+4. Fill all environment variables from `recipes/traefik/.env`.
+5. Deploy the stack, check that the origin serves Let's Encrypt certificates, then set the Cloudflare SSL/TLS mode to **Full (strict)**.
 
 ## Usage
 Each folder in `recipes/` contains `docker-compose.yml` and usually a `.env` template.
@@ -689,4 +696,4 @@ Each folder in `recipes/` contains `docker-compose.yml` and usually a `.env` tem
 
 ## License
 
-This project is licensed under the MIT License - see the LICENSE.md file for details
+This project is licensed under the MIT License - see the [LICENSE](LICENSE) file for details

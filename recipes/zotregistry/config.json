@@ -1,9 +1,7 @@
 {
     "storage": {
         "rootDirectory": "/tmp/zot",
-        "commit": true,
         "dedupe": false,
-        "gc": true,
         "storageDriver": {
             "name": "s3",
             "region": "[REGION]",

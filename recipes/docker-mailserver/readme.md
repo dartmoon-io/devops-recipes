@@ -1,10 +1,10 @@
 # Docker mailserver
 
 ## Installation
-1. Point the DNS `A` record of `MAIL_HOSTNAME` to the Traefik host (needed for the TLS-ALPN challenge and as mail host).
+1. Point the DNS `A` record of `MAIL_HOSTNAME` to the server in Cloudflare as **DNS only (grey cloud)**: SMTP/IMAP cannot go through the Cloudflare proxy, and the `MX` record must point to this DNS-only name (never to a proxied one). Traefik validates the certificate with the HTTP-01 challenge, which here reaches the server directly: keep port `80` open to the Internet (do not restrict it to the Cloudflare ranges).
 2. Fill the variables from `.env` (`MAIL_HOSTNAME`, `POSTMASTER_ADDRESS`, optional `RELAY_*`) in Portainer.
 3. Create the host folders under `/var/docker/docker-mailserver/volumes` (`data`, `state`, `logs`, `config`). The Traefik stack must already be running (`/var/docker/traefik/volumes/letsencrypt/acme.json` must exist).
-4. Deploy the stack. Traefik requests the certificate for `MAIL_HOSTNAME` through the small `whoami` helper service (official approach: <https://docker-mailserver.github.io/docker-mailserver/latest/config/security/ssl/>); DMS reads it from the read-only `acme.json` mount (`SSL_TYPE=letsencrypt`, matched by the container `hostname`). The certificate is picked up a few minutes after it is issued (or restart the mailserver).
+4. Deploy the stack. Traefik requests the certificate for `MAIL_HOSTNAME` through the small `whoami` helper service and the Traefik `letsencrypt` resolver (HTTP-01; the `acme.json` format is the same for every challenge, official approach: <https://docker-mailserver.github.io/docker-mailserver/latest/config/security/ssl/>). DMS reads it from the read-only `acme.json` mount (`SSL_TYPE=letsencrypt`, matched by the container `hostname`). The certificate is picked up a few minutes after it is issued (or restart the mailserver).
 5. Execute a shell inside the container and create the first email address
 
 ```bash
@@ -16,6 +16,8 @@ Only the settings that differ from the image defaults are set in the compose `en
 
 ## Existing deployments
 Compose no longer uses `env_file: stack.env` and the old 660-line upstream copy of `mailserver.env`: all those values equalled the image defaults except `SSL_TYPE=letsencrypt`, now set in compose. In Portainer you can reduce the variables to the new `.env` set: add `MAIL_HOSTNAME` (set it to your current FQDN, previously `OVERRIDE_HOSTNAME`/container hostname) and `POSTMASTER_ADDRESS`, and remove the others. If you had customised any other variable, re-add it under `environment:` in the compose. `RELAY_*` are optional.
+
+Existing deployments, after the Traefik migration to HTTP-01: nothing changes in this stack. Check that `MAIL_HOSTNAME` is DNS only and verify the certificate with `openssl s_client -connect <MAIL_HOSTNAME>:993 -servername <MAIL_HOSTNAME> </dev/null 2>/dev/null | openssl x509 -noout -issuer -dates` (Let's Encrypt issuer, not expired). If it still shows an old or self-signed certificate, restart the mailserver once so it reloads `acme.json`.
 
 ## Upgrading from 15.0
 Take a backup of `/var/docker/docker-mailserver/volumes` before upgrading and read the [changelog](https://github.com/docker-mailserver/docker-mailserver/blob/v17.0.0/CHANGELOG.md).

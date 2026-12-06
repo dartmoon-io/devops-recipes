@@ -7,6 +7,8 @@ Execute the following steps as root.
 apt-get install borgbackup
 ```
 
+On Ubuntu 26.04 this installs borg 1.4.x. The commands in this guide and in `backup.sh` are for **borg 1.x** (`REPO::ARCHIVE` syntax, `borg init`, `borg compact`, ...). Borg 2.x has an incompatible CLI and repository format and is packaged separately (`borgbackup2`, and `borgbackup-is-borgbackup2`, which provides an unversioned `borg` command): do not install them on these hosts.
+
 1. Init the repo (**encrypted**)
 
 Create the passphrase file (read by borg through `BORG_PASSCOMMAND`, never put the passphrase in the script, crontab or command line):
@@ -28,7 +30,7 @@ borg key export /var/borg/repository /root/borg-key-backup.txt
 
 Existing hosts with an unencrypted repo (`--encryption=none`) keep working with the current script, see [Migrate an unencrypted repo](#migrate-an-unencrypted-repo).
 
-2. Install and configure awscli as per [Amazon documentation](https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html). Be aware that you must install a version prior to 2.22.35
+2. Install and configure awscli as per [Amazon documentation](https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html). Since AWS CLI 2.23 the CLI sends and validates integrity checksums by default, which many S3-compatible providers do not support yet (uploads fail or hang). Keep the current CLI and set the two options below in `~/.aws/config` (see [AWS data integrity protections](https://docs.aws.amazon.com/sdkref/latest/guide/feature-dataintegrity.html)). Note that the `awscli` package of Ubuntu 26.04 is already newer than 2.23.
 
 Configure the bucket following your provider. We are using [Scaleway](https://www.scaleway.com/en/docs/storage/object/api-cli/object-storage-aws-cli/).
 
@@ -38,6 +40,8 @@ File `~/.aws/config`
 [default]
 region = fr-par
 output = json
+request_checksum_calculation = when_required
+response_checksum_validation = when_required
 services = scw-fr-par
 s3 =
   max_concurrent_requests = 100
@@ -63,7 +67,7 @@ aws_secret_access_key = XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX
 
 3. Copy the script inside `/var/borg`, make it executable (`chmod 700 /var/borg/backup.sh`) and set the variables `S3_BUCKET` and `S3_PROFILE` inside the script itself. The script fails if `S3_BUCKET` is empty.
 
-The script requires borg >= 1.2 (`borg compact`), locks itself with `flock` (overlapping runs exit immediately), uses `/root/.config/borg/passphrase` if present, runs the executable files in `/var/borg/hooks/pre.d` (if the directory exists) before the backup, and writes everything to `/var/borg/borg.log`. Borg warnings (rc 1) are logged and the run continues. On any error (borg rc >= 2, failing hook, failing sync) the run stops **before** the S3 sync, a mail `[borg] backup FAILED on <host>` is sent to `root` (if `mail` is configured, see the root README) and the script exits non-zero.
+The script requires borg >= 1.2 and < 2 (`borg compact`; it sets `BORG_EXIT_CODES=legacy` so that rc 1 means warning and rc 2 means error), locks itself with `flock` (overlapping runs exit immediately), uses `/root/.config/borg/passphrase` if present, runs the executable files in `/var/borg/hooks/pre.d` (if the directory exists) before the backup, and writes everything to `/var/borg/borg.log`. Borg warnings (rc 1) are logged and the run continues. On any error (borg rc >= 2, failing hook, failing sync) the run stops **before** the S3 sync, a mail `[borg] backup FAILED on <host>` is sent to `root` (if `mail` is configured, see the root README) and the script exits non-zero.
 
 4. Add the script to the crontab to execute when you want to make the backup (server timestamp). This will trigger the backup. If you want to backup at different times or more often simply add other lines to your crontab.
 
@@ -128,7 +132,7 @@ umask 077
 CONTAINER=<stack>-postgres-1
 DIR=/var/docker/<app>/dumps
 mkdir -p "$DIR"
-docker exec "$CONTAINER" sh -c 'pg_dumpall -U "$POSTGRES_USER"' > "$DIR/dump.sql.tmp"
+docker exec "$CONTAINER" sh -c 'pg_dumpall -U "${POSTGRES_USER:-postgres}"' > "$DIR/dump.sql.tmp"
 mv "$DIR/dump.sql.tmp" "$DIR/dump.sql"
 ```
 
@@ -181,10 +185,10 @@ Retrieve the passphrase and the exported key from the company password manager a
 Then execute the following command to download the repository from s3 to the local machine.
 
 ```bash
-aws s3 cp s3://[BUCKET_NAME] /var/borg/repository --recursive
+aws s3 sync s3://[BUCKET_NAME] /var/borg/repository
 ```
 
-where `[BUCKET_NAME]` is the name of the bucket where the repository is stored.
+where `[BUCKET_NAME]` is the name of the bucket where the repository is stored. `sync` can be re-run to resume an interrupted download (`aws s3 cp --recursive` would download everything again). If borg later reports a stale lock on the downloaded repo (no borg process is running), remove it with `borg break-lock /var/borg/repository`.
 
 Verify the repository with the following command:
 
@@ -203,14 +207,14 @@ Then you can restore the data to the local path with the following command:
 ```bash
 cd /
 borg extract --dry-run --list /var/borg/repository::[ARCHIVE_NAME]   # check first
-borg extract /var/borg/repository::[ARCHIVE_NAME]
+borg extract --numeric-ids /var/borg/repository::[ARCHIVE_NAME]
 ```
 
-where `[ARCHIVE_NAME]` is the name of the archive you want to restore. To restore a single path use `borg extract REPO::ARCHIVE var/docker/<service>` (paths have no leading `/`).
+where `[ARCHIVE_NAME]` is the name of the archive you want to restore. `--numeric-ids` restores the numeric uid/gid stored in the archive instead of mapping user names, which matters on a freshly installed host where names and ids may differ. To restore a single path use `borg extract --numeric-ids REPO::ARCHIVE var/docker/<service>` (paths have no leading `/`).
 
 Databases: stop the stack and restore the files; for Postgres/MariaDB do not rely on the raw data directory, restore from the dump in `/var/docker/<service>/dumps/dump.sql` instead, into a freshly initialised container:
 - PostgreSQL: a `pg_dumpall` dump contains roles and databases, so run `docker exec -i <container> psql -U <user> -d postgres < dump.sql`. "Already exists" errors for bootstrap objects are expected.
-- MariaDB: `docker exec -i <container> mariadb -uroot -p < dump.sql`.
+- MariaDB: `docker exec -i <container> sh -c 'MYSQL_PWD="$MARIADB_ROOT_PASSWORD" mariadb -uroot' < dump.sql` (an interactive `-p` prompt does not work without a TTY; use the variable your container defines).
 
 **Test a restore every quarter** (extract into a scratch directory with `--strip-components` or `cd` to a temp dir, then check the data and that the DB dump loads). An untested backup is not a backup.
 

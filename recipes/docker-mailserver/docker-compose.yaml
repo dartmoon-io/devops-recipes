@@ -42,14 +42,10 @@ services:
     image: traefik/whoami:v1.12.0
     labels:
       - "traefik.enable=true"
-      - "traefik.http.routers.mailserver.rule=Host(`${MAIL_HOSTNAME}`)"
-      - "traefik.http.routers.mailserver.entrypoints=web"
-      - "traefik.http.routers.mailserver.middlewares=https-redirect"
       - "traefik.http.routers.mailserver-secure.rule=Host(`${MAIL_HOSTNAME}`)"
       - "traefik.http.routers.mailserver-secure.entrypoints=websecure"
       - "traefik.http.routers.mailserver-secure.tls.certresolver=letsencrypt"
       - "traefik.http.services.mailserver-secure.loadbalancer.server.port=80"
-      - "traefik.http.services.mailserver-secure.loadbalancer.server.scheme=http"
     restart: unless-stopped
     networks:
       - traefik

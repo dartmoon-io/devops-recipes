@@ -3,27 +3,23 @@ services:
     image: vaultwarden/server:1.37.5
     environment:
       - SIGNUPS_ALLOWED=false
-      - ADMIN_TOKEN=${ADMIN_TOKEN}
+      - ADMIN_TOKEN=${ADMIN_TOKEN:-}
       - ORG_CREATION_USERS=${ORG_CREATION_USERS:-}
-      - SMTP_HOST=${SMTP_HOST}
-      - SMTP_FROM=${SMTP_FROM}
-      - SMTP_PORT=${SMTP_PORT}
-      - SMTP_SECURITY=${SMTP_SECURITY}
-      - SMTP_USERNAME=${SMTP_USERNAME}
-      - SMTP_PASSWORD=${SMTP_PASSWORD}
+      - SMTP_HOST=${SMTP_HOST:?SMTP_HOST is required}
+      - SMTP_FROM=${SMTP_FROM:?SMTP_FROM is required}
+      - SMTP_PORT=${SMTP_PORT:-587}
+      - SMTP_SECURITY=${SMTP_SECURITY:-starttls}
+      - SMTP_USERNAME=${SMTP_USERNAME:?SMTP_USERNAME is required}
+      - SMTP_PASSWORD=${SMTP_PASSWORD:?SMTP_PASSWORD is required}
       - DOMAIN=https://${TRAEFIK_HOST}
     volumes:
       - "/var/docker/vaultwarden/volumes/data:/data"
     labels:
       - "traefik.enable=true"
-      - "traefik.http.routers.vaultwarden.rule=Host(`${TRAEFIK_HOST}`)"
-      - "traefik.http.routers.vaultwarden.entrypoints=web"
-      - "traefik.http.routers.vaultwarden.middlewares=https-redirect"
       - "traefik.http.routers.vaultwarden-secure.rule=Host(`${TRAEFIK_HOST}`)"
       - "traefik.http.routers.vaultwarden-secure.entrypoints=websecure"
       - "traefik.http.routers.vaultwarden-secure.tls.certresolver=letsencrypt"
       - "traefik.http.services.vaultwarden-secure.loadbalancer.server.port=80"
-      - "traefik.http.services.vaultwarden-secure.loadbalancer.server.scheme=http"
     restart: unless-stopped
     networks:
       - traefik

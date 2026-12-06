@@ -2,7 +2,7 @@
 
 ## Installation
 1. Create data folders under `/var/docker/mattermost/volumes`.
-2. Fill `.env` values (`TRAEFIK_HOST`, `DATABASE_PASSWORD`, `TZ`). `DATABASE_USER` and `DATABASE_NAME` are no longer in `.env`: the compose defaults both to `mattermost`; stacks that still define them in Portainer keep working (never change them on an initialised database). Port `8443/udp` is published for Mattermost Calls (its default port): open it in UFW if you use calls.
+2. Fill `.env` values (`TRAEFIK_HOST`, `DATABASE_PASSWORD`, `TZ`). `DATABASE_USER` and `DATABASE_NAME` are no longer in `.env`: the compose defaults both to `mattermost`; stacks that still define them in Portainer keep working (never change them on an initialised database). `TZ` falls back to `UTC` when empty. Port `8443/udp` is published for Mattermost Calls (its default RTC port): open it in UFW if you use calls (UDP cannot go through the Cloudflare proxy; clients must reach the host directly, otherwise set the Calls plugin "ICE Host Override" to the server's public hostname or IP).
 3. Deploy `docker-compose.yml` via Portainer.
 4. Verify `https://<TRAEFIK_HOST>` and complete first admin setup.
 
@@ -20,6 +20,12 @@ Mattermost 12 requires PostgreSQL 15 or newer (v14 is no longer supported and is
 3. Keep `postgres-14` until everything is verified.
 
 Also review the v12 breaking changes (plugins must be compatible with v12, `atmos/camo` image proxy removed, Slack import API removed): <https://docs.mattermost.com/administration-guide/upgrade/important-upgrade-notes.html>.
+
+## Versions and support
+- `12.1.1` is the latest 12.1 patch. 12.1 is a feature release (support until 2027-02-15), not an ESR: the current ESR is 11.7 (until 2027-05-15). Plan a bump to the next feature release (or stay on ESR if you prefer fewer upgrades) before the support end date. Sources: <https://docs.mattermost.com/product-overview/mattermost-server-releases.html>.
+- PostgreSQL 15+ is required; `16.16-alpine` is the current 16 patch. The `postgres` service runs `read_only` with `tmpfs` on `/tmp` and `/var/run/postgresql` (the data directory is the only writable volume).
+- The `mattermost` image is distroless (no shell) and ships its own healthcheck (`mmctl system status --local`).
+- Removed in this recipe, because the pinned version no longer uses them: `MM_SQLSETTINGS_DRIVERNAME` (PostgreSQL is the default and only driver) and `MM_BLEVESETTINGS_INDEXDIR` plus the `bleve-indexes` volume (Bleve search was retired in v11). The old `/var/docker/mattermost/volumes/bleve-indexes` folder can be deleted after the upgrade; no other action is needed and a stack redeploy restarts the container only.
 
 ## Logging
 The compose sets `MM_LOGSETTINGS_CONSOLELEVEL=INFO`. Mattermost defaults to DEBUG on the console, which can grow the container logs to several GB; the variable also makes the setting read-only in the System Console. Remove it from the compose to manage the level from the System Console.

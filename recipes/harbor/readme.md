@@ -29,11 +29,11 @@ storage_service:
     region: REGION
     regionendpoint: ENDPOINT
     bucket: BUCKET
-    secure: true
-    skipverify: false
     rootdirectory: /
     forcepathstyle: true
 ```
+
+`secure: true` and `skipverify: false` are the driver defaults (TLS verified): do not set them to the opposite values.
 
 5. Run install script but do not start Harbor yet:
 
@@ -41,7 +41,7 @@ storage_service:
 ./install.sh
 ```
 
-6. Edit generated `docker-compose.yml` (the cache service is `valkey-photon` since v2.16, still named `redis`):
+6. Edit generated `docker-compose.yml`. It must come from the installer of the same Harbor version as the image tags: when changing the version, regenerate it with the new installer and bump every image tag together. The cache service is `valkey-photon` since v2.16, still named `redis`. Then:
 - Replace `./common` with `/var/docker/harbor/harbor/common`.
 - Update `proxy` service and add Traefik labels/network:
 
@@ -67,14 +67,10 @@ proxy:
     - traefik
   labels:
     - "traefik.enable=true"
-    - "traefik.http.routers.harbor.rule=Host(`${TRAEFIK_HOST}`)"
-    - "traefik.http.routers.harbor.entrypoints=web"
-    - "traefik.http.routers.harbor.middlewares=https-redirect"
     - "traefik.http.routers.harbor-secure.rule=Host(`${TRAEFIK_HOST}`)"
     - "traefik.http.routers.harbor-secure.entrypoints=websecure"
     - "traefik.http.routers.harbor-secure.tls.certresolver=letsencrypt"
     - "traefik.http.services.harbor-secure.loadbalancer.server.port=8080"
-    - "traefik.http.services.harbor-secure.loadbalancer.server.scheme=http"
   depends_on:
     - registry
     - core

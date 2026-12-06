@@ -2,52 +2,39 @@ services:
   outline:
     image: outlinewiki/outline:1.13.0
     environment:
-      - NODE_ENV=production
       - SECRET_KEY=${SECRET_KEY:?SECRET_KEY is required}
       - UTILS_SECRET=${UTILS_SECRET:?UTILS_SECRET is required}
       - DATABASE_URL=postgres://${DATABASE_USER:-outline}:${DATABASE_PASSWORD:?DATABASE_PASSWORD is required}@postgres:5432/${DATABASE_NAME:-outline}
+      # The postgres container has no TLS; Outline enables SSL to the database in production unless disabled
       - PGSSLMODE=disable
       - REDIS_URL=redis://redis:6379
       - URL=https://${TRAEFIK_HOST}
-      - PORT=3000
-      - AWS_ACCESS_KEY_ID=${AWS_ACCESS_KEY_ID}
-      - AWS_SECRET_ACCESS_KEY=${AWS_SECRET_ACCESS_KEY}
-      - AWS_REGION=${AWS_REGION}
-      - AWS_S3_ACCELERATE_URL=${AWS_S3_ACCELERATE_URL}
-      - AWS_S3_UPLOAD_BUCKET_URL=${AWS_S3_UPLOAD_BUCKET_URL}
-      - AWS_S3_UPLOAD_BUCKET_NAME=${AWS_S3_UPLOAD_BUCKET_NAME}
+      - AWS_ACCESS_KEY_ID=${AWS_ACCESS_KEY_ID:?AWS_ACCESS_KEY_ID is required}
+      - AWS_SECRET_ACCESS_KEY=${AWS_SECRET_ACCESS_KEY:?AWS_SECRET_ACCESS_KEY is required}
+      - AWS_REGION=${AWS_REGION:?AWS_REGION is required}
+      - AWS_S3_ACCELERATE_URL=${AWS_S3_ACCELERATE_URL:-}
+      - AWS_S3_UPLOAD_BUCKET_URL=${AWS_S3_UPLOAD_BUCKET_URL:?AWS_S3_UPLOAD_BUCKET_URL is required}
+      - AWS_S3_UPLOAD_BUCKET_NAME=${AWS_S3_UPLOAD_BUCKET_NAME:?AWS_S3_UPLOAD_BUCKET_NAME is required}
       - AWS_S3_FORCE_PATH_STYLE=${AWS_S3_FORCE_PATH_STYLE:-false}
-      - AWS_S3_ACL=private
       - FILE_STORAGE_UPLOAD_MAX_SIZE=26214400
       - FILE_STORAGE_IMPORT_MAX_SIZE=5120000
-      - GOOGLE_CLIENT_ID=${GOOGLE_CLIENT_ID}
-      - GOOGLE_CLIENT_SECRET=${GOOGLE_CLIENT_SECRET}
-      - CDN_URL=https://${TRAEFIK_HOST}
-      - FORCE_HTTPS=true
       - ENABLE_UPDATES=false
-      - WEB_CONCURRENCY=1
-      - LOG_LEVEL=info
-      - SMTP_HOST=${SMTP_HOST}
+      - GOOGLE_CLIENT_ID=${GOOGLE_CLIENT_ID:-}
+      - GOOGLE_CLIENT_SECRET=${GOOGLE_CLIENT_SECRET:-}
+      - SMTP_HOST=${SMTP_HOST:-}
       - SMTP_PORT=${SMTP_PORT:-587}
-      - SMTP_USERNAME=${SMTP_USERNAME}
-      - SMTP_PASSWORD=${SMTP_PASSWORD}
-      - SMTP_FROM_EMAIL=${SMTP_FROM_EMAIL}
-      - SMTP_REPLY_EMAIL=${SMTP_REPLY_EMAIL}
+      - SMTP_USERNAME=${SMTP_USERNAME:-}
+      - SMTP_PASSWORD=${SMTP_PASSWORD:-}
+      - SMTP_FROM_EMAIL=${SMTP_FROM_EMAIL:-}
+      - SMTP_REPLY_EMAIL=${SMTP_REPLY_EMAIL:-}
       - SMTP_SECURE=${SMTP_SECURE:-false}
-      - DEFAULT_LANGUAGE=it_IT
-      - RATE_LIMITER_ENABLED=true
-      - RATE_LIMITER_REQUESTS=1000
-      - RATE_LIMITER_DURATION_WINDOW=60
+      - DEFAULT_LANGUAGE=${DEFAULT_LANGUAGE:-it_IT}
     labels:
       - "traefik.enable=true"
-      - "traefik.http.routers.outline.rule=Host(`${TRAEFIK_HOST}`)"
-      - "traefik.http.routers.outline.entrypoints=web"
-      - "traefik.http.routers.outline.middlewares=https-redirect"
       - "traefik.http.routers.outline-secure.rule=Host(`${TRAEFIK_HOST}`)"
       - "traefik.http.routers.outline-secure.entrypoints=websecure"
       - "traefik.http.routers.outline-secure.tls.certresolver=letsencrypt"
       - "traefik.http.services.outline-secure.loadbalancer.server.port=3000"
-      - "traefik.http.services.outline-secure.loadbalancer.server.scheme=http"
     depends_on:
       postgres:
         condition: service_healthy

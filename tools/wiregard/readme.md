@@ -44,6 +44,7 @@ sudo /usr/local/sbin/wg-clients.sh list
 Notes:
 
 - Before the first `add`, set `SERVER_PUBLIC_IP` (and check `DNS_SERVER`, `ALLOWED_IPS`) at the top of the script; `add` refuses to run while it is still the placeholder.
+- `CLIENT_DIR` and `CLIENT_OWNER` (defaults `/home/raspberry` and `raspberry`) are where a copy of the client `.conf` is delivered after a successful `add`: set them to an existing directory and user, otherwise `add` fails at that last step (the peer is already live, the client files are in `/etc/wireguard`).
 - Client names must match `^[A-Za-z0-9_-]{1,32}$` (`wg0`, `server`, `backups` are reserved).
 - Peer changes are validated (`wg-quick strip`) and applied live with `wg syncconf`, so existing sessions are not dropped. If validation fails, `wg0.conf` is restored from the backup in `/etc/wireguard/backups`. The interface is restarted only if it is down.
 - The script must run as root; mutating commands are serialized with a lock (`/run/lock/wg-clients.lock`).
@@ -54,4 +55,5 @@ Notes:
 
 - Only the WireGuard UDP port (`47111/udp`) must be allowed from the Internet.
 - To route VPN clients to other networks the host needs `net.ipv4.ip_forward=1` (already enabled by Docker on Docker hosts) plus UFW route rules, for example `sudo ufw route allow in on wg0 out on <ext_if>`. Prefer these over raw iptables `PostUp`/`PostDown` rules, which bypass UFW.
+- Ports published by Docker containers bypass plain UFW rules (Docker writes its own iptables rules) unless the `DOCKER-USER` block of the [root README](../../README.MD#firewall-ufw--docker) is installed.
 - Never expose admin services (SSH, dashboards, databases) on the VPN interface without explicit UFW rules for `wg0`.

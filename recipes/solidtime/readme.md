@@ -27,14 +27,15 @@ sudo chown -R 1000:1000 /var/docker/solidtime/volumes/storage
 - [Docs](https://docs.solidtime.io/)
 
 ## Upgrading from 0.8.0
-- `DB_SSLMODE` was renamed to `DB_SSL_MODE` (0.22.0). The compose now sets `DB_SSL_MODE=prefer` because the bundled PostgreSQL has no SSL; `require` would break the connection.
+- `DB_SSLMODE` was renamed to `DB_SSL_MODE` (0.22.0). The compose sets `DB_SSL_MODE=prefer` (the default) because the bundled PostgreSQL has no SSL; `require` would break the connection.
 - `scheduler` and `queue` healthchecks now use `healthcheck` (0.9.0).
 - `AUTO_DB_MIGRATE=true` is set on `app` so database migrations run on startup (0.10.0+ ships migrations). Back up PostgreSQL before upgrading.
 - Since 0.19.0 only the host of `APP_URL` (and its subdomains) is accepted: `APP_URL` is derived from `TRAEFIK_HOST`, add other hostnames to `TRUSTED_HOSTS` if needed.
 - PostgreSQL stays on 15 (15.20), Gotenberg is pinned to 8.40.0.
 
 ## Changes for existing deployments
-- Remove the static variables from the Portainer stack (they are now set by the compose and would be overridden anyway): `APP_DOMAIN` (unused by solidtime, it was only needed by the upstream Traefik labels), `APP_NAME`, `VITE_APP_NAME`, `APP_ENV`, `APP_DEBUG`, `APP_URL`, `APP_FORCE_HTTPS`, `TRUSTED_PROXIES`, `LOG_CHANNEL`, `LOG_LEVEL`, `DB_CONNECTION`, `DB_HOST`, `DB_PORT`, `DB_SSL_MODE`, `QUEUE_CONNECTION`, `FILESYSTEM_DISK`, `PUBLIC_FILESYSTEM_DISK`, `GOTENBERG_URL`, `MAIL_MAILER`.
+- Remove the static variables from the Portainer stack: `APP_DOMAIN` (unused by solidtime, it was only needed by the upstream Traefik labels), `APP_NAME`, `VITE_APP_NAME`, `APP_ENV`, `APP_DEBUG`, `APP_URL`, `APP_FORCE_HTTPS`, `TRUSTED_PROXIES`, `LOG_CHANNEL`, `LOG_LEVEL`, `DB_CONNECTION`, `DB_HOST`, `DB_PORT`, `DB_SSL_MODE`, `QUEUE_CONNECTION`, `FILESYSTEM_DISK`, `PUBLIC_FILESYSTEM_DISK`, `GOTENBERG_URL`, `MAIL_MAILER`. The compose sets the ones it needs in `x-solidtime-env` (which overrides `stack.env`). `DB_CONNECTION`, `DB_PORT`, `FILESYSTEM_DISK`, `PUBLIC_FILESYSTEM_DISK` and `MAIL_MAILER` are no longer set by the compose because they equal the application defaults (`pgsql`, `5432`, `local`, `public`, `smtp`), and `VITE_APP_NAME` is front-end build-time only: a stale stack variable with a **different** value would now take effect, so remove them from the stack. `APP_ENV`, `APP_DEBUG` and `DB_SSL_MODE` stay in the compose as guards against stale stack variables.
+- The `PGPASSWORD` variable on `database` was removed: it only affects PostgreSQL client tools, the server uses `POSTGRES_PASSWORD`.
 - `APP_URL` is now `https://${TRAEFIK_HOST}`.
 - `LOG_LEVEL` is now `info` (the upstream example uses `debug`, too verbose for production). Edit `x-solidtime-env` if you need `debug`.
 - `DB_DATABASE` and `DB_USERNAME` default to `solidtime`; if your stack still defines them they keep working (never change them on an initialised database).
@@ -43,7 +44,7 @@ sudo chown -R 1000:1000 /var/docker/solidtime/volumes/storage
 
 ## Security
 - `TRUSTED_PROXIES` trusts any source. Only containers on the shared `traefik` network can reach the app, so the impact is limited (low), but do not publish the app ports.
-- Open registration: not documented here, check <https://docs.solidtime.io/> for the option to disable it (variable name not verified).
+- Open registration is disabled by default: `APP_ENABLE_REGISTRATION` defaults to `off` (other values: `invite-only`, `on`; <https://docs.solidtime.io/self-hosting/configuration>). The compose does not set it. Create users from the super admin panel (`SUPER_ADMINS`) or by invitation. Do not set it to `on` on an internet-facing instance.
 
 ## Upgrading the database image
 After any PostgreSQL minor or base-image change, follow [Upgrading database images](../README.md#upgrading-database-images).

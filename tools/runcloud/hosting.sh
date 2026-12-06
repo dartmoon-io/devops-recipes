@@ -101,7 +101,7 @@ check_quota_enabled() {
   out=$(LC_ALL=C /usr/sbin/quotaon -pu "$QUOTA_FS" 2>&1 || true)
   if ! grep -qE 'is on$' <<<"$out"; then
     echo "[ERROR] User quotas are not enabled on $QUOTA_FS (quotaon -pu: ${out:-no output})."
-    echo "[ERROR] Enable them first (see readme: fstab usrquota + quotacheck + quotaon)."
+    echo "[ERROR] Enable them first (see readme: native ext4 quota feature + fstab usrquota,grpquota)."
     return 1
   fi
 }
@@ -520,7 +520,7 @@ show_user() {
   echo "[SYSTEM] Current quota status (from 'quota -u $user'):"
 
   local quota_line
-  quota_line=$(quota -u "$user" 2>/dev/null | awk 'NR==3 {print}')
+  quota_line=$(quota -w -u "$user" 2>/dev/null | awk 'NR==3 {print}')
   if [[ -z "$quota_line" ]]; then
     if [[ "$config_quota_valid" == true && "$config_quota_value" == "-1" ]]; then
       echo "  (no quota information: no limits recorded for this user)"

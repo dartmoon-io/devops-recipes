@@ -27,10 +27,16 @@ Portainer mounts the Docker socket: a Portainer administrator, or anyone who tak
   sudo ufw allow from 172.16.0.0/12 to any port 8000,9443 proto tcp comment 'Portainer: local agent (Docker bridges only)'
   ```
 
+  Port `8000` is the Edge tunnel (reverse tunnel for Edge agents in standard mode: it is opened on demand for console, logs and browsing); the local Edge agent reaches it as `host.docker.internal:8000` (set the tunnel server address in *Settings → Edge Compute*). It is not needed by agents in async mode or for the web UI. Keep it published while the local agent uses it. Source: <https://docs.portainer.io/admin/environments/add/docker/edge>.
+
   Use the Traefik domain (or the SSH tunnel above) instead of the published ports. Exception: Edge agents on *other* hosts that use the tunnel need `8000` from their IP only (`sudo ufw allow from <agent-ip> to any port 8000 proto tcp`). Verify from an external machine: `nc -vz <server-ip> 9443` and `nc -vz <server-ip> 8000` must time out.
 - **Restrict the UI to known IPs** when possible: uncomment the `ipallowlist` labels here and define the `ipallowlist` middleware in `recipes/traefik` (behind Cloudflare also set `ipstrategy.depth`).
 - **Enable 2FA / SSO** for every Portainer user and keep the number of administrators minimal; use the `internal-auth` page only for emergencies.
 - **Traefik backend**: the Traefik labels send traffic to the internal port `9000` over plain HTTP on the private `traefik` network, which is never published. Traefik verifies backend certificates by default and Portainer's port `9443` certificate is self-signed, so pointing the labels at `9443` over HTTPS returns `502`. Port `9443` is used only for the SSH tunnel and the local agent; do not disable certificate verification globally.
+
+## Mounts
+- `/var/run/docker.sock`: required to manage the local Docker engine.
+- `/var/docker:/var/docker`: only needed for Git stacks that use *relative path volumes* (Business Edition feature, the repository is cloned under the path you give); stacks created from the web editor do not use it. Remove the line if you do not use that feature (Portainer is recreated, no data impact). Source: <https://docs.portainer.io/advanced/relative-paths>.
 
 ## Backup
 - Everything (users, settings, stacks, Edge keys) is in `/var/docker/portainer/volumes/data`, covered by the Borg backup (`tools/borg`). It contains secrets (stack variables, registry credentials): keep the Borg repository encrypted.

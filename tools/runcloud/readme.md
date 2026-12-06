@@ -6,14 +6,14 @@
 >	- Root filesystem / is ext4 (e.g. /dev/sda1).
 >	- You can schedule a short maintenance window (reboot + offline filesystem change).
 
-1. Install quota tools and kernel extras
+1. Install quota tools
 
 ```bash
 sudo apt update
-sudo apt install -y quota linux-modules-extra-$(uname -r)
+sudo apt install -y quota
 ```
 
->Note: linux-modules-extra-$(uname -r) ensures quota support is available for ext4 on cloud/virtual kernels.
+>Note: on Ubuntu 26.04 there is no `linux-modules-extra-*` package any more (it was merged into `linux-modules`, which is always installed), and the quota kernel modules (`quota_v1`, `quota_v2`) are part of the regular `linux-modules` of the generic and cloud kernels. On older releases (24.04 and earlier) install `linux-modules-extra-$(uname -r)` if `modprobe quota_v2` fails.
 
 2. Enable ext4 native quota feature on the filesystem
 
@@ -39,6 +39,8 @@ sudo e2fsck -f /dev/sda1
 Then reboot the server normally from disk.
 
 3. Configure /etc/fstab for quotas
+With the native `quota` feature the kernel tracks usage from the first mount (hidden quota inodes) and no `quotacheck` run is needed, because `tune2fs`/`e2fsck` already built the quota inodes. The `usrquota,grpquota` mount options are still added: they make the kernel also **enforce the limits** at mount, so no `quotaon` is needed after each boot ([ext4(5)](https://man7.org/linux/man-pages/man5/ext4.5.html)).
+
 On the normal system, back up and edit /etc/fstab and add usrquota,grpquota to the root filesystem options:
 
 ```bash
@@ -60,11 +62,11 @@ sudo findmnt --verify
 
 Rollback: restore the backup (`sudo cp -a /etc/fstab.bak.<date> /etc/fstab`) or the provider snapshot.
 
-Apply changes:
+Apply the changes by rebooting (the reliable way to get the quota options applied to the root filesystem):
 
 ```bash
 sudo systemctl daemon-reload
-sudo mount -o remount /
+sudo reboot
 ```
 
 Verify that / is mounted with quota options:
@@ -74,28 +76,21 @@ grep " / " /proc/mounts
 # -> should contain usrquota,grpquota
 ```
 
-4. Initialize and enable quotas
+4. Verify quotas
 
-Initialize quota accounting and enable user/group quotas on /:
-
-```bash
-sudo quotacheck -augm
-sudo quotaon -vug /
-```
-
-Check status:
+Check status (user and group quotas must be reported `is on`):
 
 ```bash
 sudo quotaon -p /
 ```
 
+Only if they are reported off, enable them by hand: `sudo quotaon -vug /`.
 
-Enable quota modules:
-```bash
-sudo modprobe quota_v1
-sudo modprobe quota_v2
-lsmod | grep quota
-```
+Do not run `quotacheck -augm` with the native feature: it scans the filesystem to create the legacy `aquota.user`/`aquota.group` files, which the native feature does not use, and it must not run while quotas are active ([quotacheck(8)](https://man7.org/linux/man-pages/man8/quotacheck.8.html)).
+
+The quota format module is loaded by the kernel on demand, so `modprobe` is normally not needed. Check with `lsmod | grep quota` (`quota_v2` is the format used by the ext4 hidden quota inodes, `quota_v1` is only for the obsolete v1 format).
+
+>Without the native feature (plain `usrquota,grpquota` mounts) the legacy procedure applies instead: `quotacheck -augm` once, then `quotaon -vug /`.
 
 ## Managing quotas
 
@@ -160,7 +155,7 @@ The default quota (2GB) applies to **every** user with uid >= 1000 and a home un
 EXCLUDED_USERS=("root" "runcloud" "ubuntu")
 ```
 
-User names must match `^[a-z_][a-z0-9_-]{0,31}$`; quota values are limited to 1-999999 GB. The script must run as root, refuses to apply quotas if user quotas are not enabled on the filesystem, continues past per-user failures and exits non-zero if any failed, and never purges a config if the user lookup fails for a transient reason.
+User names must match `^[A-Za-z_][A-Za-z0-9_.-]{0,31}$`; quota values are limited to 1-999999 GB. The script must run as root, refuses to apply quotas if user quotas are not enabled on the filesystem, continues past per-user failures and exits non-zero if any failed, and never purges a config if the user lookup fails for a transient reason.
 
 ## Cron job to enforce quotas
 
@@ -176,4 +171,17 @@ sudo nano /etc/cron.d/hosting
 
 ```bash
 */15 * * * * root /usr/local/sbin/hosting.sh sync >> /etc/hosting/cron.log 2>&1
+```
+
+`sync` prints one block of lines per user every run, so rotate the cron log. File `/etc/logrotate.d/hosting`:
+
+```txt
+/etc/hosting/cron.log {
+    weekly
+    rotate 8
+    compress
+    delaycompress
+    missingok
+    notifempty
+}
 ```

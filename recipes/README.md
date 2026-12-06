@@ -20,7 +20,7 @@ Before deploying any recipe, follow the prerequisites, the Docker Compose standa
 | [harbor](harbor/) | Harbor container registry |
 | [kutt](kutt/) | Kutt URL shortener |
 | [mattermost](mattermost/) | Mattermost team chat |
-| [n8n](n8n/) | n8n workflow automation, with Postgres, Redis and a worker |
+| [n8n](n8n/) | n8n workflow automation, with Postgres, Redis, a worker and an external task runner |
 | [outline](outline/) | Outline knowledge base, with S3 storage |
 | [roundcube](roundcube/) | Roundcube webmail |
 | [solidtime](solidtime/) | Solidtime time tracking |

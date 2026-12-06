@@ -2,10 +2,8 @@ services:
   mattermost:
     image: mattermost/mattermost-enterprise-edition:12.1.1
     environment:
-      - TZ=${TZ}
-      - MM_SQLSETTINGS_DRIVERNAME=postgres
+      - TZ=${TZ:-UTC}
       - MM_SQLSETTINGS_DATASOURCE=postgres://${DATABASE_USER:-mattermost}:${DATABASE_PASSWORD:?DATABASE_PASSWORD is required}@postgres:5432/${DATABASE_NAME:-mattermost}?sslmode=disable&connect_timeout=10
-      - MM_BLEVESETTINGS_INDEXDIR=/mattermost/bleve-indexes
       - MM_SERVICESETTINGS_SITEURL=https://${TRAEFIK_HOST}
       - MM_LOGSETTINGS_CONSOLELEVEL=INFO
     volumes:
@@ -14,19 +12,14 @@ services:
       - "/var/docker/mattermost/volumes/logs:/mattermost/logs:rw"
       - "/var/docker/mattermost/volumes/plugins:/mattermost/plugins:rw"
       - "/var/docker/mattermost/volumes/client-plugins:/mattermost/client/plugins:rw"
-      - "/var/docker/mattermost/volumes/bleve-indexes:/mattermost/bleve-indexes:rw"
     ports:
       - 8443:8443/udp
     labels:
       - "traefik.enable=true"
-      - "traefik.http.routers.mattermost.rule=Host(`${TRAEFIK_HOST}`)"
-      - "traefik.http.routers.mattermost.entrypoints=web"
-      - "traefik.http.routers.mattermost.middlewares=https-redirect"
       - "traefik.http.routers.mattermost-secure.rule=Host(`${TRAEFIK_HOST}`)"
       - "traefik.http.routers.mattermost-secure.entrypoints=websecure"
       - "traefik.http.routers.mattermost-secure.tls.certresolver=letsencrypt"
       - "traefik.http.services.mattermost-secure.loadbalancer.server.port=8065"
-      - "traefik.http.services.mattermost-secure.loadbalancer.server.scheme=http"
     depends_on:
       postgres:
         condition: service_healthy
@@ -43,7 +36,7 @@ services:
   postgres:
     image: postgres:16.16-alpine
     environment:
-      - TZ=${TZ}
+      - TZ=${TZ:-UTC}
       - POSTGRES_USER=${DATABASE_USER:-mattermost}
       - POSTGRES_PASSWORD=${DATABASE_PASSWORD:?DATABASE_PASSWORD is required}
       - POSTGRES_DB=${DATABASE_NAME:-mattermost}

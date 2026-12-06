@@ -15,7 +15,7 @@
 # LEGACY REPOS (--encryption=none) keep working unchanged: the passphrase file is simply absent
 # (or ignored by borg). See readme.md for the migration to an encrypted repo.
 #
-# Requires borg >= 1.2 (borg compact).
+# Requires borg >= 1.2 and < 2 (borg compact, REPO::ARCHIVE syntax). Borg 2.x is not compatible.
 
 set -Eeuo pipefail
 umask 077
@@ -90,6 +90,10 @@ if [[ -f "$PASSPHRASE_FILE" ]]; then
     BORG_PASSCOMMAND="cat $(printf '%q' "$PASSPHRASE_FILE")"
     export BORG_PASSCOMMAND
 fi
+
+# borg 1.x default; set explicitly so a 'modern' value in the environment (rc 100-127 for
+# warnings, 3-99 for errors) cannot change the rc 1 / rc >= 2 handling below
+export BORG_EXIT_CODES=legacy
 
 WARNINGS=0
 

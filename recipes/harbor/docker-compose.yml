@@ -242,14 +242,10 @@ services:
       - traefik
     labels:
       - "traefik.enable=true"
-      - "traefik.http.routers.harbor.rule=Host(`${TRAEFIK_HOST}`)"
-      - "traefik.http.routers.harbor.entrypoints=web"
-      - "traefik.http.routers.harbor.middlewares=https-redirect"
       - "traefik.http.routers.harbor-secure.rule=Host(`${TRAEFIK_HOST}`)"
       - "traefik.http.routers.harbor-secure.entrypoints=websecure"
       - "traefik.http.routers.harbor-secure.tls.certresolver=letsencrypt"
       - "traefik.http.services.harbor-secure.loadbalancer.server.port=8080"
-      - "traefik.http.services.harbor-secure.loadbalancer.server.scheme=http"
     depends_on:
       - registry
       - core
