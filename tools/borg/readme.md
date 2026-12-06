@@ -83,7 +83,7 @@ These are the cronjobs to set.
 0 20 * * * /var/borg/backup.sh
 
 # integrity check of the repository structure (weekly)
-30 5 * * 0 BORG_PASSCOMMAND="cat /root/.config/borg/passphrase" borg check --lock-wait 3600 --repository-only /var/borg/repository >> /var/borg/borg.log 2>&1 || echo "borg check failed, see /var/borg/borg.log" | mail -s "[borg] check FAILED on $(hostname)" root
+30 6 * * 0 BORG_PASSCOMMAND="cat /root/.config/borg/passphrase" borg check --lock-wait 3600 --repository-only /var/borg/repository >> /var/borg/borg.log 2>&1 || echo "borg check failed, see /var/borg/borg.log" | mail -s "[borg] check FAILED on $(hostname)" root
 ```
 
 Cron has no access to your shell environment, so with an encrypted repo every borg line must set `BORG_PASSCOMMAND` as above (or use a tiny wrapper script that exports it). Once a month run a full check by hand (slow, reads and decrypts all data):
@@ -91,6 +91,8 @@ Cron has no access to your shell environment, so with an encrypted repo every bo
 ```bash
 BORG_PASSCOMMAND="cat /root/.config/borg/passphrase" borg check --verify-data /var/borg/repository
 ```
+
+The host auto-reboot (05:30, see [Unattended upgrades](../../README.MD#unattended-upgrades)) must not overlap the backups or the check: keep every backup and `borg check` clear of that time, so a reboot never interrupts them.
 
 The check and the backup wait for each other's lock (`--lock-wait`), so an overlap delays them instead of failing; a check failure is mailed to root.
 
@@ -117,18 +119,20 @@ Copying the data directory of a running Postgres/MariaDB is **not crash-consiste
 install -d -m 700 /var/borg/hooks/pre.d
 ```
 
-`/var/borg/hooks/pre.d/10-dump-postgres` (`CONTAINER`, `DB_USER` and the path are placeholders)
+`/var/borg/hooks/pre.d/10-dump-postgres-<app>` (`<stack>` and `<app>` are placeholders)
 ```bash
 #!/bin/bash
+# /var/borg/hooks/pre.d/10-dump-postgres-<app>   (no dots in hook names)
 set -euo pipefail
 umask 077
-CONTAINER=my-postgres-container
-DB_USER=postgres
-DIR=/var/docker/my-service/dumps
+CONTAINER=<stack>-postgres-1
+DIR=/var/docker/<app>/dumps
 mkdir -p "$DIR"
-docker exec "$CONTAINER" pg_dumpall -U "$DB_USER" > "$DIR/dump.sql.tmp"
-mv "$DIR/dump.sql.tmp" "$DIR/dump.sql"   # atomic: a partial dump never replaces a good one
+docker exec "$CONTAINER" sh -c 'pg_dumpall -U "$POSTGRES_USER"' > "$DIR/dump.sql.tmp"
+mv "$DIR/dump.sql.tmp" "$DIR/dump.sql"
 ```
+
+The container must be running: a stopped stack makes the hook fail and the backup alert, so pause the cron during maintenance. The dumps live under `/var/docker`, so they are inside the backup scope.
 
 `/var/borg/hooks/pre.d/20-dump-mariadb` (placeholders; the password is read from the container environment, not from the command line)
 ```bash
@@ -204,7 +208,9 @@ borg extract /var/borg/repository::[ARCHIVE_NAME]
 
 where `[ARCHIVE_NAME]` is the name of the archive you want to restore. To restore a single path use `borg extract REPO::ARCHIVE var/docker/<service>` (paths have no leading `/`).
 
-Databases: stop the stack and restore the files; for Postgres/MariaDB do not rely on the raw data directory, restore from the dump in `/var/docker/<service>/dumps/dump.sql` instead (start a fresh container, then `docker exec -i <container> psql -U <user> < dump.sql`, or `docker exec -i <container> mariadb -uroot -p < dump.sql`).
+Databases: stop the stack and restore the files; for Postgres/MariaDB do not rely on the raw data directory, restore from the dump in `/var/docker/<service>/dumps/dump.sql` instead, into a freshly initialised container:
+- PostgreSQL: a `pg_dumpall` dump contains roles and databases, so run `docker exec -i <container> psql -U <user> -d postgres < dump.sql`. "Already exists" errors for bootstrap objects are expected.
+- MariaDB: `docker exec -i <container> mariadb -uroot -p < dump.sql`.
 
 **Test a restore every quarter** (extract into a scratch directory with `--strip-components` or `cd` to a temp dir, then check the data and that the DB dump loads). An untested backup is not a backup.
 
