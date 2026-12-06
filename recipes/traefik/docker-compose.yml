@@ -19,6 +19,8 @@ services:
       - --providers.docker.exposedByDefault=false
       - --providers.docker.network=traefik
       - --api.dashboard=true
+      # Dashboard and API on internal :8080, published only on 127.0.0.1 (SSH tunnel), no authentication: never publish it
+      - --api.insecure=true
       - --ping=true
       # Security headers on every HTTPS router (middleware defined in the labels below)
       - --entrypoints.websecure.http.middlewares=security-headers@docker
@@ -28,6 +30,7 @@ services:
     ports:
       - 80:80
       - 443:443
+      - 127.0.0.1:8080:8080
     volumes:
       - /var/docker/traefik/volumes/letsencrypt:/letsencrypt
     labels:
@@ -35,19 +38,13 @@ services:
       # Load these labels even while the healthcheck is "starting"/"unhealthy": the security-headers middleware
       # is used by every HTTPS router, without it they would all return 404 until Traefik is healthy
       - traefik.docker.allownonrunning=true
-      - traefik.http.routers.traefik-dashboard.rule=Host(`${TRAEFIK_DASHBOARD_HOST}`)
-      - traefik.http.routers.traefik-dashboard.entrypoints=websecure
-      - traefik.http.routers.traefik-dashboard.tls.certresolver=letsencrypt
-      - traefik.http.routers.traefik-dashboard.service=api@internal
-      - traefik.http.routers.traefik-dashboard.middlewares=traefik-dashboard-auth
-      - traefik.http.middlewares.traefik-dashboard-auth.basicauth.users=${TRAEFIK_DASHBOARD_AUTH:?TRAEFIK_DASHBOARD_AUTH is required}
       - traefik.http.middlewares.https-redirect.redirectscheme.scheme=https
       - traefik.http.middlewares.https-redirect.redirectscheme.permanent=true
       # HSTS without includeSubDomains/preload (other subdomains of the zone may not be served by this host).
       # Only HSTS and nosniff: apps either do not set them or set the same value, so no stricter app header is overridden.
       - traefik.http.middlewares.security-headers.headers.stsSeconds=31536000
       - traefik.http.middlewares.security-headers.headers.contentTypeNosniff=true
-      # Optional dashboard source restriction:
+      # Optional source restriction, for an optional public dashboard router (see readme):
       # - traefik.http.middlewares.ipallowlist.ipallowlist.sourcerange=${IP_WHITELIST}
       # Behind Cloudflare (or another proxy) also add, otherwise the proxy IP is matched instead of the client IP:
       # - traefik.http.middlewares.ipallowlist.ipallowlist.ipstrategy.depth=1
