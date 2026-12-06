@@ -55,6 +55,8 @@ With passwordless sudo, whoever holds the SSH private key is root on the host: p
 Do not add users to the `docker` group: access to the Docker socket is equivalent to passwordless root on the host. Use `sudo docker ...` instead. For the same reason, every container that mounts `/var/run/docker.sock` (Portainer, Portainer Agent, the Traefik socket proxy) is root-equivalent: keep that list short and justify every addition.
 
 ## Prerequisites
+Tested on **Ubuntu 26.04 LTS**. To move an existing host to the next LTS release, see [Ubuntu release upgrade](docs/ubuntu-release-upgrade.md).
+
 Apply these steps, in this order, on the first installation of the server. Keep a provider console (VNC/serial/rescue) available while you change SSH and the firewall.
 
 1. Upgrade the system and enable unattended upgrades: see [Unattended upgrades](#unattended-upgrades).
