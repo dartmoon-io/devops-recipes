@@ -1,0 +1,147 @@
+# Builds the Mattermost recipe's two custom images and pushes them to ghcr.io/<owner>:
+# - mostlymatter:<MOSTLYMATTER_VERSION>-<IMAGE_BUILD>, from recipes/mattermost/Dockerfile (the ARG defaults there);
+# - mostlymatter-mobile-bridge:<BRIDGE_VERSION>-<BRIDGE_BUILD>, from the plugin's release commit (BRIDGE_* below).
+# Push to main or manual run: builds and pushes only the tags that are not in the registry yet, so a published tag is
+# never overwritten; a manual run with "rebuild" overwrites them (for example after a broken push). Pull request:
+# builds without pushing. New GHCR packages are private by default; keep them private (see the recipe readme).
+name: Build and publish Mattermost images
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - recipes/mattermost/Dockerfile
+      - .github/workflows/mattermost-images.yml
+  pull_request:
+    paths:
+      - recipes/mattermost/Dockerfile
+      - .github/workflows/mattermost-images.yml
+  workflow_dispatch:
+    inputs:
+      rebuild:
+        description: Rebuild and overwrite tags that already exist in the registry
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mattermost-images-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  # Vendor label of the images (the Mostlymatter image also sets it in its Dockerfile)
+  IMAGE_VENDOR: Dartmoon
+  # mattermost-oidc mobile bridge: plugin release version and its commit, and the image build number (bump it to
+  # rebuild the same release, reset it to 1 with a new BRIDGE_VERSION). Image tag: <BRIDGE_VERSION>-<BRIDGE_BUILD>
+  BRIDGE_VERSION: 0.8.1
+  BRIDGE_COMMIT: 8b3fe282eb14e90563a99db6ff7ce072aec67de6
+  BRIDGE_BUILD: 1
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    env:
+      DOCKERFILE: recipes/mattermost/Dockerfile
+      PUSH: ${{ github.event_name != 'pull_request' }}
+      REBUILD: ${{ inputs.rebuild || false }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        if: env.PUSH == 'true'
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Image tags and what to build
+        id: plan
+        run: |
+          set -euo pipefail
+          registry="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}"
+          mm=$(sed -n 's/^ARG MOSTLYMATTER_VERSION=//p' "$DOCKERFILE")
+          build=$(sed -n 's/^ARG IMAGE_BUILD=//p' "$DOCKERFILE")
+          if [ -z "$mm" ] || [ -z "$build" ]; then
+            echo "::error::MOSTLYMATTER_VERSION or IMAGE_BUILD default not found in $DOCKERFILE"
+            exit 1
+          fi
+          plan() { # <output prefix> <image:tag>
+            local build=true
+            if [ "$PUSH" = true ] && [ "$REBUILD" != true ] && docker buildx imagetools inspect "$2" >/dev/null 2>&1; then
+              echo "::notice::$2 is already in the registry, skipped (run the workflow manually with rebuild to overwrite it)"
+              build=false
+            fi
+            echo "$1_image=$2" >> "$GITHUB_OUTPUT"
+            echo "$1_build=$build" >> "$GITHUB_OUTPUT"
+          }
+          plan mostlymatter "$registry/mostlymatter:${mm}-${build}"
+          plan bridge "$registry/mostlymatter-mobile-bridge:${BRIDGE_VERSION}-${BRIDGE_BUILD}"
+
+      - name: Build Mostlymatter
+        id: mostlymatter
+        if: steps.plan.outputs.mostlymatter_build == 'true'
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: recipes/mattermost
+          file: ${{ env.DOCKERFILE }}
+          platforms: linux/amd64
+          push: ${{ env.PUSH == 'true' }}
+          tags: ${{ steps.plan.outputs.mostlymatter_image }}
+          # The other OCI labels are in the Dockerfile
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.url=${{ github.server_url }}/${{ github.repository }}/tree/${{ github.sha }}/recipes/mattermost
+
+      - name: Build the mobile bridge
+        id: bridge
+        if: steps.plan.outputs.bridge_build == 'true'
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: https://github.com/server-camp/mattermost-oidc-plugin.git#${{ env.BRIDGE_COMMIT }}:mobile-bridge
+          platforms: linux/amd64
+          push: ${{ env.PUSH == 'true' }}
+          tags: ${{ steps.plan.outputs.bridge_image }}
+          # source is this repository (where the image is defined and published from): GHCR links the package to it
+          labels: |
+            org.opencontainers.image.vendor=${{ env.IMAGE_VENDOR }}
+            org.opencontainers.image.title=mattermost-oidc mobile bridge
+            org.opencontainers.image.description=Mobile bridge of the mattermost-oidc plugin ${{ env.BRIDGE_VERSION }}, built from server-camp/mattermost-oidc-plugin at commit ${{ env.BRIDGE_COMMIT }}
+            org.opencontainers.image.version=${{ env.BRIDGE_VERSION }}-${{ env.BRIDGE_BUILD }}
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.url=https://github.com/server-camp/mattermost-oidc-plugin/tree/${{ env.BRIDGE_COMMIT }}/mobile-bridge
+
+      - name: Summary
+        if: always()
+        env:
+          MM_IMAGE: ${{ steps.plan.outputs.mostlymatter_image }}
+          MM_OUTCOME: ${{ steps.mostlymatter.outcome }}
+          MM_DIGEST: ${{ steps.mostlymatter.outputs.digest }}
+          BRIDGE_IMAGE: ${{ steps.plan.outputs.bridge_image }}
+          BRIDGE_OUTCOME: ${{ steps.bridge.outcome }}
+          BRIDGE_DIGEST: ${{ steps.bridge.outputs.digest }}
+        run: |
+          {
+            echo "| Image | Result |"
+            echo "| --- | --- |"
+            for i in MM BRIDGE; do
+              image_var="${i}_IMAGE"; outcome_var="${i}_OUTCOME"; digest_var="${i}_DIGEST"
+              case "${!outcome_var}" in
+                success) if [ "$PUSH" = true ]; then result="pushed \`${!digest_var}\`"; else result="built, not pushed"; fi ;;
+                skipped) result="skipped (already in the registry)" ;;
+                *) result="${!outcome_var:-not run}" ;;
+              esac
+              echo "| \`${!image_var}\` | $result |"
+            done
+          } >> "$GITHUB_STEP_SUMMARY"
