@@ -19,3 +19,6 @@ Database identifiers (`POSTGRES_USER`, `POSTGRES_DB`, `POSTGRES_NON_ROOT_USER`) 
 ## Security
 - Complete the owner account setup immediately after the first deploy (the first visitor can claim it).
 - `N8N_BLOCK_ENV_ACCESS_IN_NODE=false` lets every workflow editor read all container environment variables (including `N8N_ENCRYPTION_KEY` and the database password) with `$env`. Set it to `true` if no workflow uses `$env`: check the existing workflows first, the change can break them.
+
+## Upgrading the database image
+After any PostgreSQL minor or base-image change, follow [Upgrading database images](../README.md#upgrading-database-images).

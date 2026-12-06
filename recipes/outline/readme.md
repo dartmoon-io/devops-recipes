@@ -61,3 +61,26 @@ Outline 1.12.0 compacted all migrations older than 1.3.0, so databases created b
 2. Set the image to `outlinewiki/outline:1.13.0` and redeploy.
 
 Back up PostgreSQL first (`pg_dump`). Redis was bumped from 7.0.9 to 8.12.1 (it only holds cache/queues). PostgreSQL stays on 15.
+
+# Upgrading PostgreSQL / base image
+This applies to every PostgreSQL minor upgrade, and especially to base-image changes that bring a different glibc (e.g. `postgres:15.2`, glibc 2.31, to `postgres:15.20`, glibc 2.41): the collation of the existing indexes may no longer match.
+
+1. Take a dump first (see [Backup](#backup)).
+2. Before users write any data, stop Outline, run REINDEX and refresh the collation version in **every connectable database**, then start Outline (replace `<stack>` with your stack name):
+
+```bash
+docker stop <stack>-outline-1
+docker exec <stack>-postgres-1 sh -c '
+  for db in $(psql -U "$POSTGRES_USER" -d postgres -Atc "select datname from pg_database where datallowconn"); do
+    psql -U "$POSTGRES_USER" -d "$db" -c "REINDEX DATABASE \"$db\";" -c "ALTER DATABASE \"$db\" REFRESH COLLATION VERSION;"
+  done'
+docker start <stack>-outline-1
+```
+
+See also [Upgrading database images](../README.md#upgrading-database-images).
+
+# SMTP TLS ciphers (optional)
+If your SMTP provider requires specific TLS ciphers, re-add `SMTP_TLS_CIPHERS` to the `environment` of the `outline` service in the compose (and define it in `.env`).
+
+# Backup
+Back up PostgreSQL with a pre-backup hook of the [borg tool](../../tools/borg/readme.md#database-consistency-pre-backup-hooks) with these values: `CONTAINER=<stack>-postgres-1`, and `pg_dumpall` run as `$POSTGRES_USER` inside the container (the hook example already does this).

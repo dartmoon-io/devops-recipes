@@ -34,3 +34,10 @@ Before deploying any recipe, follow the prerequisites, the Docker Compose standa
 3. In Portainer, create a new stack from the recipe's `docker-compose.yml`.
 4. Define every environment variable listed in the recipe's `.env`.
 5. Deploy the stack.
+
+## Upgrading database images
+For every recipe with a PostgreSQL database:
+1. Take a dump first (`pg_dumpall` through the [borg hook](../tools/borg/readme.md#database-consistency-pre-backup-hooks) or by hand).
+2. After any PostgreSQL minor or base-image change, REINDEX and refresh the collation version in **every** connectable database, because a new base image can ship a different glibc and invalidate the index ordering.
+
+Worked examples: [Outline](outline/readme.md#upgrading-postgresql--base-image) (REINDEX loop) and [Mattermost](mattermost/readme.md#upgrading-from-111-to-121) (major upgrade with dump and restore).

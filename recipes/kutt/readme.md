@@ -6,7 +6,10 @@
 3. Deploy via Portainer.
 4. Verify HTTPS access and mail delivery for auth flows.
 
-Existing deployments: `DEFAULT_DOMAIN`, `LINK_LENGTH` and `LINK_CUSTOM_ALPHABET` are no longer variables (the domain is taken from `TRAEFIK_HOST`; link settings are fixed in the compose, edit it to change them); remove them from Portainer. If you used `MAIL_PORT=587` with `MAIL_SECURE=true`, set `MAIL_SECURE=false`. MariaDB now uses `MARIADB_RANDOM_ROOT_PASSWORD`, which only applies when the data directory is initialised; an existing database keeps the root password it already has (the former `DB_PASSWORD`). The app uses the dedicated `kutt` user.
+Existing deployments: `DEFAULT_DOMAIN` is optional and defaults to `TRAEFIK_HOST`; set it only if the short-link domain differs from the admin host, otherwise remove it from Portainer. `LINK_LENGTH` and `LINK_CUSTOM_ALPHABET` are no longer variables: they are fixed in the compose, and changing them alters the format of new links (remove them from Portainer). If you used `MAIL_PORT=587` with `MAIL_SECURE=true`, set `MAIL_SECURE=false`. MariaDB now uses `MARIADB_RANDOM_ROOT_PASSWORD`, which only applies when the data directory is initialised; an existing database keeps the root password it already has (the former `DB_PASSWORD`). The app uses the dedicated `kutt` user.
+
+## Extra domains
+To serve the short links on another domain, point its DNS to the host, set `DEFAULT_DOMAIN` if it is the main short-link domain, and extend the Traefik router rules in the compose (both the `kutt` and `kutt-secure` routers) with ``Host(`${TRAEFIK_HOST}`) || Host(`short.yourdomain.ext`)``.
 
 ## Upgrading from v3.2.3
 - No required config changes (v3.2.4-v3.2.6 add optional OIDC settings and security fixes).

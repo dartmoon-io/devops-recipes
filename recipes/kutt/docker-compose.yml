@@ -4,7 +4,7 @@ services:
     environment:
       PORT: 3000
       SITE_NAME: ${SITE_NAME}
-      DEFAULT_DOMAIN: ${TRAEFIK_HOST}
+      DEFAULT_DOMAIN: ${DEFAULT_DOMAIN:-${TRAEFIK_HOST}}
       JWT_SECRET: ${JWT_SECRET:?JWT_SECRET is required}
       LINK_LENGTH: 6
       LINK_CUSTOM_ALPHABET: abcdefghkmnpqrstuvwxyzABCDEFGHKLMNPQRSTUVWXYZ23456789

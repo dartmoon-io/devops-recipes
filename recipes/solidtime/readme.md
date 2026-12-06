@@ -44,3 +44,6 @@ sudo chown -R 1000:1000 /var/docker/solidtime/volumes/storage
 ## Security
 - `TRUSTED_PROXIES` trusts any source. Only containers on the shared `traefik` network can reach the app, so the impact is limited (low), but do not publish the app ports.
 - Open registration: not documented here, check <https://docs.solidtime.io/> for the option to disable it (variable name not verified).
+
+## Upgrading the database image
+After any PostgreSQL minor or base-image change, follow [Upgrading database images](../README.md#upgrading-database-images).
