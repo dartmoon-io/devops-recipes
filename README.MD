@@ -57,7 +57,7 @@ Apply these steps, in this order, on the first installation of the server. Keep 
 2. Configure outgoing mail through an external SMTP server, so the host can send reports: see [Outgoing mail](#outgoing-mail-msmtp--msmtpq).
 3. Harden SSH: see [SSH hardening](#ssh-hardening).
 4. Enable the firewall and put Docker behind it: see [Firewall (UFW + Docker)](#firewall-ufw--docker).
-5. Install Docker: <https://docs.docker.com/engine/install/ubuntu/>, then configure the daemon: see [Docker daemon](#docker-daemon).
+5. Install Docker from the Docker repository and hold the packages: see [Docker repository and hold](#docker-repository-and-hold), then configure the daemon: see [Docker daemon](#docker-daemon).
 6. Apply the kernel settings: see [Kernel hardening (sysctl)](#kernel-hardening-sysctl).
 7. Cap the logs and enable auditing: see [Logging and auditing](#logging-and-auditing).
 8. Store persistent data under `/var/docker/<service>/volumes/` to simplify backups, and schedule the backups: see [`tools/borg`](tools/borg/).
@@ -95,24 +95,15 @@ sudo nano /etc/apt/apt.conf.d/52unattended-upgrades-local
 ```
 
 ```txt
-// Only the main and security repositories (keep the block for your distro)
+// Only the main and security repositories
 #clear Unattended-Upgrade::Origins-Pattern;
 #clear Unattended-Upgrade::Allowed-Origins;
-
-// Debian
-Unattended-Upgrade::Origins-Pattern {
-    "origin=Debian,codename=${distro_codename},label=Debian";
-    "origin=Debian,codename=${distro_codename},label=Debian-Security";
-    "origin=Debian,codename=${distro_codename}-security,label=Debian-Security";
+Unattended-Upgrade::Allowed-Origins {
+    "${distro_id}:${distro_codename}";
+    "${distro_id}:${distro_codename}-security";
+    "${distro_id}ESMApps:${distro_codename}-apps-security";
+    "${distro_id}ESM:${distro_codename}-infra-security";
 };
-
-// Ubuntu
-// Unattended-Upgrade::Allowed-Origins {
-//     "${distro_id}:${distro_codename}";
-//     "${distro_id}:${distro_codename}-security";
-//     "${distro_id}ESMApps:${distro_codename}-apps-security";
-//     "${distro_id}ESM:${distro_codename}-infra-security";
-// };
 
 // Recover from an interrupted dpkg run
 Unattended-Upgrade::AutoFixInterruptedDpkg "true";
@@ -129,12 +120,14 @@ Unattended-Upgrade::Remove-Unused-Dependencies "true";
 // Reboot automatically when required (containers come back thanks to `restart: unless-stopped`)
 Unattended-Upgrade::Automatic-Reboot "true";
 Unattended-Upgrade::Automatic-Reboot-WithUsers "true";
-Unattended-Upgrade::Automatic-Reboot-Time "04:00";
+Unattended-Upgrade::Automatic-Reboot-Time "05:30";
 ```
 
-Docker packages come from the Docker repository, which is not in the allowed origins: Docker Engine is not upgraded automatically, upgrade it manually during a maintenance window.
+The reboot must not overlap a backup run (for example the 04:00 backup run, including any off-site sync, see [`tools/borg`](tools/borg/)), so keep it after the longest expected backup.
 
-5. Run the upgrades every night around 02:00 (before the 04:00 reboot):
+Docker packages come from the Docker repository, which is not in the allowed origins: Docker Engine is not upgraded automatically, upgrade it manually during a maintenance window (see [Docker repository and hold](#docker-repository-and-hold)).
+
+5. Run the upgrades every night around 02:00 (before the 05:30 reboot):
 
 ```bash
 sudo systemctl edit apt-daily-upgrade.timer
@@ -163,6 +156,9 @@ systemctl list-timers apt-daily-upgrade.timer
 
 # Simulate a run: check the allowed origins and the packages it would upgrade
 sudo unattended-upgrade --dry-run --debug
+
+# The allowed origins must list o=Ubuntu,a=resolute and a=resolute-security
+sudo unattended-upgrade --dry-run --debug 2>&1 | grep -i 'allowed origins'
 ```
 
 ### Outgoing mail (msmtp + msmtpq)
@@ -429,6 +425,32 @@ These rules rely on Docker's default iptables firewall backend: if Docker is eve
 
 Rollback: remove the block(s) from `after.rules`/`after6.rules` and run `sudo ufw reload` (published ports become public again), or `sudo ufw disable` from the provider console.
 
+### Docker repository and hold
+Install Docker Engine from the official Docker repository (<https://docs.docker.com/engine/install/ubuntu/>); download the repository key as described there to `/etc/apt/keyrings/docker.asc`. Then add the repository in deb822 format:
+
+```txt
+# /etc/apt/sources.list.d/docker.sources
+Types: deb
+URIs: https://download.docker.com/linux/ubuntu
+Suites: resolute
+Components: stable
+Architectures: amd64
+Signed-By: /etc/apt/keyrings/docker.asc
+```
+
+```bash
+sudo apt update
+sudo apt install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
+```
+
+Hold the packages, so that a routine `apt upgrade` never changes the Docker Engine version:
+
+```bash
+sudo apt-mark hold docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin docker-ce-rootless-extras
+```
+
+To upgrade Docker, in a maintenance window: `sudo apt-mark unhold` the same packages, `sudo apt-get install <package>=<exact version>` for each, then hold them again.
+
 ### Docker daemon
 Create (or merge into) `/etc/docker/daemon.json`:
 
@@ -444,7 +466,7 @@ Create (or merge into) `/etc/docker/daemon.json`:
 ```
 
 - `log-opts`: the default `json-file` driver keeps container logs forever (no rotation): a noisy container eventually fills the disk and takes every service down. Recipes that set their own `logging` (Harbor) are not affected.
-- `live-restore`: containers keep running while the Docker daemon is restarted or upgraded to a patch release (Docker is upgraded manually, see [Unattended upgrades](#unattended-upgrades)). It is not supported across major (`YY.MM`) upgrades: plan downtime for those.
+- `live-restore`: containers keep running while the Docker daemon is restarted or upgraded to a patch release (Docker is upgraded manually, see [Docker repository and hold](#docker-repository-and-hold)). It is not supported across major (`YY.MM`) upgrades: plan downtime for those.
 
 Options intentionally **not** set globally: `no-new-privileges` (breaks images that rely on setuid/setgid helpers, for example Postfix in docker-mailserver; set it per service instead), `userns-remap` and rootless Docker (break the ownership of the `/var/docker` bind mounts and Portainer's host management), `icc: false` (only affects the default bridge, the stacks use their own networks).
 
@@ -490,7 +512,7 @@ sysctl kernel.kptr_restrict kernel.dmesg_restrict kernel.unprivileged_bpf_disabl
 Rollback: delete the file and reboot.
 
 ### Logging and auditing
-1. Cap the systemd journal (persistent by default on Ubuntu/Debian 12 with `/var/log/journal`):
+1. Cap the systemd journal (persistent by default on Ubuntu 26.04 with `/var/log/journal`):
 
 ```bash
 sudo mkdir -p /etc/systemd/journald.conf.d
@@ -515,7 +537,11 @@ sudo nano /etc/audit/rules.d/50-host.rules
 -w /etc/docker/ -p wa -k docker
 -w /etc/ufw/ -p wa -k firewall
 -w /usr/bin/dockerd -p x -k docker
+-w /root/.ssh/authorized_keys -p wa -k sshkeys
+-w /home/ubuntu/.ssh/authorized_keys -p wa -k sshkeys
 ```
+
+With passwordless sudo, an SSH key is equivalent to root: the `sshkeys` watches record every change to the authorized keys.
 
 ```bash
 sudo augenrules --load
