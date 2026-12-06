@@ -46,6 +46,10 @@ sudo passwd -S ubuntu   # second field must be L (locked) or NP (no password)
 
 Rollback: from the open session, set a password first (`sudo passwd ubuntu`), then `sudo rm /etc/sudoers.d/90-ubuntu`. Removing the rule while the user has no password leaves `ubuntu` without sudo.
 
+On Ubuntu 26.04 `sudo` is provided by sudo-rs (`/usr/lib/cargo/bin/sudo`); classic sudo is available as the `sudo.ws` alternative. `/etc/sudoers.d/90-ubuntu` and `visudo -c` work unchanged. After an OS upgrade, re-test `sudo -n true` and `visudo -c` from a new session **before rebooting**. Fallback: `sudo update-alternatives --set sudo <path-to-sudo.ws>`.
+
+**Break-glass access:** with every account password-locked, the provider's web console cannot log in. Before any maintenance that touches sshd, UFW, sudo or the OS release, set a temporary strong root password (`sudo passwd root`), store it offline and test it in the console. Afterwards, once `sudo -n true` works from a fresh session, lock it again with `sudo passwd -l root`.
+
 With passwordless sudo, whoever holds the SSH private key is root on the host: protect the key with a passphrase, or better, use a hardware-backed key (`ssh-keygen -t ed25519-sk`). Apply [SSH hardening](#ssh-hardening) right after.
 
 Do not add users to the `docker` group: access to the Docker socket is equivalent to passwordless root on the host. Use `sudo docker ...` instead. For the same reason, every container that mounts `/var/run/docker.sock` (Portainer, Portainer Agent, the Traefik socket proxy) is root-equivalent: keep that list short and justify every addition.
@@ -326,6 +330,7 @@ LoginGraceTime 30
 X11Forwarding no
 AllowAgentForwarding no
 # Local forwarding is used for the Portainer emergency access (ssh -L 9443:localhost:9443)
+# and for the Traefik dashboard tunnel (ssh -L 8080:127.0.0.1:8080 <user>@<server>)
 AllowTcpForwarding local
 # Optional: only these users can log in (list every admin/deploy user first!)
 # AllowUsers ubuntu
@@ -356,7 +361,7 @@ ip route show default        # "default via ... dev ens3 ..." -> the interface i
 ip -6 route show default
 ```
 
-2. Enable UFW. `limit` allows SSH but rate limits it (an IP that opens 6 or more connections in 30 seconds is dropped); if automation opens many SSH connections, use `allow` from its source IPs instead. `80` and `443` are required by Traefik.
+2. Enable UFW. `limit` allows SSH but rate limits it (an IP that opens 6 or more connections in 30 seconds is dropped); if automation opens many SSH connections, use `allow` from its source IPs instead, or reuse one connection with SSH `ControlMaster`. `80` and `443` are required by Traefik.
 
 ```bash
 sudo apt-get update
@@ -368,6 +373,8 @@ sudo ufw allow 80/tcp
 sudo ufw allow 443/tcp
 sudo ufw enable
 ```
+
+Restricting SSH by source IP is best done in the provider firewall, in front of the host. In-host alternative (instead of `ufw limit OpenSSH`): `sudo ufw allow from <admin-ip> to any port 22 proto tcp`.
 
 3. Put Docker behind UFW by appending this block to `/etc/ufw/after.rules`, replacing `eth0` with your interface:
 
@@ -399,7 +406,31 @@ COMMIT
 COMMIT
 ```
 
-5. Reload UFW and check that SSH is still allowed **before** closing your session:
+5. Install the `before.init` hook. `DOCKER-USER` (owned by Docker) jumps into `ufw-user-input` / `ufw6-user-input`, and ufw cannot delete a chain that is still referenced. So on `stop` (run by `ufw reload`, `ufw disable` and package upgrades) the user chains stay empty and every published port is dropped. The hook flushes `DOCKER-USER` before ufw stops; `after.rules`/`after6.rules` refill it on start. Create `/etc/ufw/before.init` with mode 755:
+
+```bash
+sudo nano /etc/ufw/before.init
+sudo chmod 755 /etc/ufw/before.init
+```
+
+```sh
+#!/bin/sh
+# DOCKER-USER (owned by Docker) jumps into ufw-user-input / ufw6-user-input
+# (see "Firewall (UFW + Docker)"). ufw cannot delete chains that are still referenced,
+# so flush DOCKER-USER before ufw stops; after.rules/after6.rules refill it on start.
+set -e
+case "$1" in
+stop)
+    iptables -F DOCKER-USER 2>/dev/null || true
+    ip6tables -F DOCKER-USER 2>/dev/null || true
+    ;;
+esac
+exit 0
+```
+
+Trade-off: published ports are unfiltered for well under a second between the flush and the refill.
+
+6. Reload UFW and check that SSH is still allowed **before** closing your session. `DOCKER-USER` must still show the jump to `ufw-user-input` / `ufw6-user-input`, and `ufw status` must list all your rules:
 
 ```bash
 sudo ufw reload
@@ -410,20 +441,28 @@ sudo ip6tables -S DOCKER-USER
 
 How the rules match published ports:
 - The traffic is already translated (DNAT) when it reaches `DOCKER-USER`, so the UFW rule must use the **container** port: for `"8443:8443/udp"` run `sudo ufw allow 8443/udp`; for `"8080:80"` you would allow `80/tcp`. Ports published on `127.0.0.1` are never reachable from outside and need no rule.
-- Ports to allow, per recipe: Traefik `80/tcp`, `443/tcp`; docker-mailserver `25`, `465`, `587`, `993` (and `143` only if kept); Mattermost Calls `8443/udp`; WireGuard its UDP port (a host service, normal UFW rule). **Never** open Portainer's `8000` and `9443` to everyone: the local agent reaches them internally. Edge agents on **other** hosts that use the tunnel need `8000` from their IP only: `sudo ufw allow from <agent-ip> to any port 8000 proto tcp`.
+- Ports to allow, per recipe: Traefik `80/tcp`, `443/tcp`; docker-mailserver `25`, `465`, `587`, `993` (and `143` only if kept); Mattermost Calls `8443/udp`; WireGuard its UDP port (a host service, normal UFW rule). **Never** open Portainer's `8000` and `9443` to everyone. Edge agents on **other** hosts that use the tunnel need `8000` from their IP only: `sudo ufw allow from <agent-ip> to any port 8000 proto tcp`.
 - Traffic between containers and from the host itself does not arrive on the Internet interface and is not affected.
+
+Portainer's local agent connects to `host.docker.internal` (172.17.0.1). That traffic passes the host `INPUT` chain and is blocked by UFW's default deny, so public `8000`/`9443` stay closed but the Docker bridge networks need a rule, applied before the first stack deployment. Without it, stack deployments through the agent stall. Adjust the range if `default-address-pools` is customised:
+
+```bash
+sudo ufw allow from 172.16.0.0/12 to any port 8000,9443 proto tcp comment 'Portainer: local agent (Docker bridges only)'
+```
 
 Verify from a machine **outside** the server (IPv4 and IPv6): only the ports you allowed answer.
 
 ```bash
-nmap -Pn -p 22,25,80,143,443,465,587,993,8000,9443 <server-ipv4>
-nmap -6 -Pn -p 22,80,443,8000,9443 <server-ipv6>
+nmap -Pn -p 22,25,80,143,443,465,587,993,8000,8080,9443 <server-ipv4>
+nmap -6 -Pn -p 22,80,443,8000,8080,9443 <server-ipv6>
 sudo ss -tulpn   # on the server: review every listening service
 ```
 
+Ports `8000`, `8080` (Traefik dashboard) and `9443` must be filtered or closed from outside.
+
 These rules rely on Docker's default iptables firewall backend: if Docker is ever switched to the nftables backend (`firewall-backend` in `daemon.json`), `DOCKER-USER` is not used and published ports are public again; re-check with `nmap` after any Docker firewall change.
 
-Rollback: remove the block(s) from `after.rules`/`after6.rules` and run `sudo ufw reload` (published ports become public again), or `sudo ufw disable` from the provider console.
+Rollback: remove the block(s) from `after.rules`/`after6.rules` and run `sudo ufw reload` (published ports become public again), or `sudo ufw disable` from the provider console. With the `before.init` hook, `ufw reload` is safe; without it, never reload while the `DOCKER-USER` block is present.
 
 ### Docker repository and hold
 Install Docker Engine from the official Docker repository (<https://docs.docker.com/engine/install/ubuntu/>); download the repository key as described there to `/etc/apt/keyrings/docker.asc`. Then add the repository in deb822 format:
