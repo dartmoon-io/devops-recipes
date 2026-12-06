@@ -1,0 +1,123 @@
+x-shared: &shared
+  image: n8nio/n8n:3.4.4
+  environment: &shared-env
+    DB_TYPE: postgresdb
+    DB_POSTGRESDB_HOST: postgres
+    DB_POSTGRESDB_DATABASE: ${POSTGRES_DB:-n8n}
+    DB_POSTGRESDB_USER: ${POSTGRES_NON_ROOT_USER:-n8nu}
+    DB_POSTGRESDB_PASSWORD: ${POSTGRES_NON_ROOT_PASSWORD:?POSTGRES_NON_ROOT_PASSWORD is required}
+    EXECUTIONS_MODE: queue
+    QUEUE_BULL_REDIS_HOST: redis
+    N8N_ENCRYPTION_KEY: ${ENCRYPTION_KEY:?ENCRYPTION_KEY is required}
+    # External task runners (see readme): only the worker runs Code nodes in queue mode
+    N8N_RUNNERS_MODE: external
+    N8N_RUNNERS_AUTH_TOKEN: ${RUNNERS_AUTH_TOKEN:?RUNNERS_AUTH_TOKEN is required}
+    N8N_WEBHOOK_URL: https://${TRAEFIK_HOST}/
+    N8N_PROXY_HOPS: 2
+    GENERIC_TIMEZONE: ${GENERIC_TIMEZONE:-UTC}
+  volumes:
+    - /var/docker/n8n/volumes/n8n:/home/node/.n8n
+
+services:
+  postgres:
+    image: postgres:16.16
+    environment:
+      - POSTGRES_USER=${POSTGRES_USER:-n8nuroot}
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+      - POSTGRES_DB=${POSTGRES_DB:-n8n}
+      - POSTGRES_NON_ROOT_USER=${POSTGRES_NON_ROOT_USER:-n8nu}
+      - POSTGRES_NON_ROOT_PASSWORD=${POSTGRES_NON_ROOT_PASSWORD:?POSTGRES_NON_ROOT_PASSWORD is required}
+    volumes:
+      - /var/docker/n8n/volumes/postgres:/var/lib/postgresql/data
+      - /var/docker/n8n/init-data.sh:/docker-entrypoint-initdb.d/init-data.sh
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -h localhost -U $${POSTGRES_USER} -d $${POSTGRES_DB}']
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+    networks:
+      - n8n
+
+  redis:
+    image: redis:8.12.1-alpine
+    volumes:
+      - /var/docker/n8n/volumes/redis:/data
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+    networks:
+      - n8n
+
+  n8n:
+    <<: *shared
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.n8n-secure.rule=Host(`${TRAEFIK_HOST}`)"
+      - "traefik.http.routers.n8n-secure.entrypoints=websecure"
+      - "traefik.http.routers.n8n-secure.tls.certresolver=letsencrypt"
+      - "traefik.http.services.n8n-secure.loadbalancer.server.port=5678"
+    depends_on:
+      redis:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ['CMD', 'wget', '-q', '-O', '/dev/null', 'http://127.0.0.1:5678/healthz/readiness']
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 60s
+    restart: unless-stopped
+    networks:
+      - n8n
+      - traefik
+
+  n8n-worker:
+    <<: *shared
+    command: worker
+    environment:
+      <<: *shared-env
+      QUEUE_HEALTH_CHECK_ACTIVE: true
+      # Task broker reachable by the runner container (internal n8n network only, never published)
+      N8N_RUNNERS_BROKER_LISTEN_ADDRESS: 0.0.0.0
+    depends_on:
+      n8n:
+        condition: service_healthy
+    healthcheck:
+      test: ['CMD', 'wget', '-q', '-O', '/dev/null', 'http://127.0.0.1:5678/healthz/readiness']
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+    restart: unless-stopped
+    networks:
+      - n8n
+
+  n8n-runner:
+    image: n8nio/runners:3.4.4
+    environment:
+      N8N_RUNNERS_TASK_BROKER_URI: http://n8n-worker:5679
+      N8N_RUNNERS_AUTH_TOKEN: ${RUNNERS_AUTH_TOKEN:?RUNNERS_AUTH_TOKEN is required}
+      GENERIC_TIMEZONE: ${GENERIC_TIMEZONE:-UTC}
+    depends_on:
+      n8n-worker:
+        condition: service_healthy
+    healthcheck:
+      test: ['CMD', 'wget', '-q', '-O', '/dev/null', 'http://127.0.0.1:5680/healthz']
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+    restart: unless-stopped
+    networks:
+      - n8n
+
+networks:
+  n8n:
+    driver: bridge
+  traefik:
+    external: true

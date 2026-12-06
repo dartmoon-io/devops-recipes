@@ -1,0 +1,17 @@
+services:
+  portainer-agent:
+    image: portainer/agent:2.45.4
+    container_name: portainer-agent
+    environment:
+      - EDGE=1
+      - EDGE_ID=${EDGE_ID:?EDGE_ID is required}
+      - EDGE_KEY=${EDGE_KEY:?EDGE_KEY is required}
+      - EDGE_INSECURE_POLL=${EDGE_INSECURE_POLL:-1}
+    volumes:
+      - "/var/run/docker.sock:/var/run/docker.sock"
+      - "/var/lib/docker/volumes:/var/lib/docker/volumes"
+      - "/:/host"
+      - "/var/docker/portainer-agent/volumes/data:/data"
+    restart: unless-stopped
+    extra_hosts:
+      - "host.docker.internal:host-gateway"

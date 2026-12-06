@@ -1,0 +1,99 @@
+services:
+  mattermost:
+    # Mostlymatter with the mattermost-oidc plugin, built from ./Dockerfile by the GitHub Actions workflow
+    # .github/workflows/mattermost-images.yml and pulled from ghcr.io/dartmoon-io (a fork changes the registry here,
+    # see readme). The stack does not build: Portainer Edge agent environments cannot. The tag repeats the
+    # Dockerfile's MOSTLYMATTER_VERSION and IMAGE_BUILD defaults (<version>-<build>); to upgrade, change both files
+    image: ghcr.io/dartmoon-io/mostlymatter:12.1.1-1
+    # The official image is published for linux/amd64 only
+    platform: linux/amd64
+    environment:
+      - TZ=${TZ:-UTC}
+      - MM_SQLSETTINGS_DATASOURCE=postgres://${DATABASE_USER:-mattermost}:${DATABASE_PASSWORD:?DATABASE_PASSWORD is required}@postgres:5432/${DATABASE_NAME:-mattermost}?sslmode=disable&connect_timeout=10
+      - MM_SERVICESETTINGS_SITEURL=https://${TRAEFIK_HOST}
+      - MM_LOGSETTINGS_CONSOLELEVEL=INFO
+      # Google SSO: client secret read by the mattermost-oidc plugin (see readme)
+      - MM_OIDC_CLIENT_SECRET=${OIDC_CLIENT_SECRET:-}
+    volumes:
+      - "/var/docker/mattermost/volumes/config:/mattermost/config:rw"
+      - "/var/docker/mattermost/volumes/data:/mattermost/data:rw"
+      - "/var/docker/mattermost/volumes/logs:/mattermost/logs:rw"
+      - "/var/docker/mattermost/volumes/plugins:/mattermost/plugins:rw"
+      - "/var/docker/mattermost/volumes/client-plugins:/mattermost/client/plugins:rw"
+    ports:
+      - 8443:8443/udp
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.mattermost-secure.rule=Host(`${TRAEFIK_HOST}`)"
+      - "traefik.http.routers.mattermost-secure.entrypoints=websecure"
+      - "traefik.http.routers.mattermost-secure.tls.certresolver=letsencrypt"
+      - "traefik.http.services.mattermost-secure.loadbalancer.server.port=8065"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 200
+    tmpfs:
+      - /tmp
+    restart: unless-stopped
+    networks:
+      - traefik
+      - mattermost
+
+  # Native mobile app only: advertises the plugin's login button to the app and sends the app's SSO entry point to
+  # the plugin. Built by the same workflow from the plugin's release commit (tag <BRIDGE_VERSION>-<BRIDGE_BUILD> there);
+  # Traefik routes only these two requests here
+  mobile-bridge:
+    image: ghcr.io/dartmoon-io/mostlymatter-mobile-bridge:0.8.1-1
+    environment:
+      - UPSTREAM=http://mattermost:8065
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.mobile-bridge-secure.rule=Host(`${TRAEFIK_HOST}`) && (Path(`/oauth/openid/mobile_login`) || (Path(`/api/v4/config/client`) && HeaderRegexp(`User-Agent`, `Mattermost Mobile/`)))"
+      - "traefik.http.routers.mobile-bridge-secure.priority=100"
+      - "traefik.http.routers.mobile-bridge-secure.entrypoints=websecure"
+      - "traefik.http.routers.mobile-bridge-secure.tls.certresolver=letsencrypt"
+      - "traefik.http.services.mobile-bridge-secure.loadbalancer.server.port=8066"
+    depends_on:
+      - mattermost
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    restart: unless-stopped
+    networks:
+      - traefik
+      - mattermost
+
+  postgres:
+    image: postgres:16.16-alpine
+    environment:
+      - TZ=${TZ:-UTC}
+      - POSTGRES_USER=${DATABASE_USER:-mattermost}
+      - POSTGRES_PASSWORD=${DATABASE_PASSWORD:?DATABASE_PASSWORD is required}
+      - POSTGRES_DB=${DATABASE_NAME:-mattermost}
+    volumes:
+      - "/var/docker/mattermost/volumes/postgres:/var/lib/postgresql/data"
+    labels:
+      - "traefik.enable=false"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 100
+    read_only: true
+    tmpfs:
+      - /tmp
+      - /var/run/postgresql
+    restart: unless-stopped
+    networks:
+      - mattermost
+
+networks:
+  mattermost:
+    driver: bridge
+  traefik:
+    external: true

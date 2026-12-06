@@ -1,0 +1,103 @@
+services:
+  traefik:
+    image: traefik:v3.8.0
+    command:
+      - --global.sendAnonymousUsage=false
+      - --global.checkNewVersion=false
+      - --log.level=INFO
+      - --accesslog=true
+      - --entrypoints.web.address=:80
+      - --entrypoints.web.forwardedHeaders.trustedips=${TRUSTED_IPS}
+      - --entrypoints.web.http.redirections.entryPoint.to=websecure
+      - --entrypoints.web.http.redirections.entryPoint.scheme=https
+      - --entrypoints.web.http.redirections.entryPoint.permanent=true
+      - --entrypoints.websecure.address=:443
+      - --entrypoints.websecure.forwardedHeaders.trustedips=${TRUSTED_IPS}
+      - --providers.docker=true
+      # Docker API through the read-only socket proxy below, never the raw socket
+      - --providers.docker.endpoint=tcp://socket-proxy:2375
+      - --providers.docker.exposedByDefault=false
+      - --providers.docker.network=traefik
+      - --api.dashboard=true
+      # Dashboard and API on internal :8080, published only on 127.0.0.1 (SSH tunnel), no authentication: never publish it
+      - --api.insecure=true
+      - --ping=true
+      # Security headers on every HTTPS router (middleware defined in the labels below)
+      - --entrypoints.websecure.http.middlewares=security-headers@docker
+      # HTTP-01 on port 80: works through the Cloudflare proxy (TLS-ALPN-01 does not, Cloudflare terminates TLS)
+      # as long as Cloudflare does not force HTTPS on /.well-known/acme-challenge/ (see readme). No API token needed.
+      - --certificatesresolvers.letsencrypt.acme.httpchallenge.entrypoint=web
+      # Test without rate limits (certificates are not trusted): add and delete acme.json afterwards
+      # - --certificatesresolvers.letsencrypt.acme.caserver=https://acme-staging-v02.api.letsencrypt.org/directory
+      - --certificatesresolvers.letsencrypt.acme.email=${LETSENCRYPT_ACME_EMAIL}
+      - --certificatesresolvers.letsencrypt.acme.storage=/letsencrypt/acme.json
+    ports:
+      - 80:80
+      - 443:443
+      - 127.0.0.1:8080:8080
+    volumes:
+      - /var/docker/traefik/volumes/letsencrypt:/letsencrypt
+    labels:
+      - traefik.enable=true
+      # Load these labels even while the healthcheck is "starting"/"unhealthy": the security-headers middleware
+      # is used by every HTTPS router, without it they would all return 404 until Traefik is healthy
+      - traefik.docker.allownonrunning=true
+      # Deprecated, kept only for stacks deployed from older recipes that still reference it (HTTP is redirected
+      # by the web entrypoint, see readme "Standard labels pattern"); remove once no stack uses it
+      - traefik.http.middlewares.https-redirect.redirectscheme.scheme=https
+      - traefik.http.middlewares.https-redirect.redirectscheme.permanent=true
+      # HSTS without includeSubDomains/preload (other subdomains of the zone may not be served by this host).
+      # Only HSTS and nosniff: apps either do not set them or set the same value, so no stricter app header is overridden.
+      - traefik.http.middlewares.security-headers.headers.stsSeconds=31536000
+      - traefik.http.middlewares.security-headers.headers.contentTypeNosniff=true
+      # Optional source restriction (Portainer, optional public dashboard router; see readme):
+      # - traefik.http.middlewares.ipallowlist.ipallowlist.sourcerange=${IP_WHITELIST}
+      # Behind Cloudflare (or another proxy) also add, otherwise the proxy IP is matched instead of the client IP:
+      # - traefik.http.middlewares.ipallowlist.ipallowlist.ipstrategy.depth=1
+      # - traefik.http.routers.traefik-dashboard.middlewares=traefik-dashboard-auth,ipallowlist
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add:
+      - NET_BIND_SERVICE
+    read_only: true
+    tmpfs:
+      - /tmp
+    healthcheck:
+      test: ["CMD", "traefik", "healthcheck", "--ping"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+      start_interval: 2s
+    depends_on:
+      - socket-proxy
+    restart: unless-stopped
+    networks:
+      - traefik
+      - socket-proxy
+
+  # Read-only Docker API for Traefik: only GET on containers/events/version/ping, no POST
+  # (events, ping, version and POST=0 are the image defaults, only CONTAINERS is enabled here).
+  # Traefik is internet-facing; with the raw socket (even :ro) a Traefik compromise is root on the host.
+  socket-proxy:
+    image: lscr.io/linuxserver/socket-proxy:3.4.9
+    environment:
+      - CONTAINERS=1
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    tmpfs:
+      - /run
+    restart: unless-stopped
+    networks:
+      - socket-proxy
+
+networks:
+  traefik:
+    external: true
+  socket-proxy:
+    internal: true

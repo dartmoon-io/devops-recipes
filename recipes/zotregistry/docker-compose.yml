@@ -1,0 +1,19 @@
+services:
+  zotregistry:
+    image: ghcr.io/project-zot/zot:v2.1.23
+    volumes:
+      - /var/docker/zotregistry/config.json:/etc/zot/config.json:ro
+      - /var/docker/zotregistry/htpasswd:/etc/zot/htpasswd:ro
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.zotregistry-secure.rule=Host(`${TRAEFIK_HOST}`)"
+      - "traefik.http.routers.zotregistry-secure.entrypoints=websecure"
+      - "traefik.http.routers.zotregistry-secure.tls.certresolver=letsencrypt"
+      - "traefik.http.services.zotregistry-secure.loadbalancer.server.port=5000"
+    restart: unless-stopped
+    networks:
+      - traefik
+
+networks:
+  traefik:
+    external: true
