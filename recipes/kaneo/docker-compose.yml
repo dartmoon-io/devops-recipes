@@ -1,0 +1,75 @@
+services:
+  kaneo:
+    # Bundled image: nginx (web app, port 5173) proxies /api to the API (port 1337, never exposed) in the same container
+    image: ghcr.io/usekaneo/kaneo:2.50.0
+    environment:
+      # Public origin; the entrypoint derives KANEO_API_URL from it (https://<TRAEFIK_HOST>/api), leave KANEO_API_URL unset
+      KANEO_CLIENT_URL: https://${TRAEFIK_HOST:?TRAEFIK_HOST is required}
+      AUTH_SECRET: ${AUTH_SECRET:?AUTH_SECRET is required}
+      # The entrypoint builds DATABASE_URL from POSTGRES_* (host defaults to "postgres", port to 5432)
+      POSTGRES_DB: ${POSTGRES_DB:-kaneo}
+      POSTGRES_USER: ${POSTGRES_USER:-kaneo}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+      # Proxies allowed to set X-Forwarded-For: loopback (bundled nginx), the traefik network and the CDN ranges (see readme)
+      TRUSTED_PROXIES: ${TRUSTED_PROXIES:?TRUSTED_PROXIES is required}
+      # Invitation-only instance; the first account can still be created and becomes the instance administrator
+      DISABLE_REGISTRATION: "true"
+      DISABLE_GUEST_ACCESS: "true"
+      # SMTP (optional): enabled only when SMTP_HOST and SMTP_FROM are set
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_SECURE: ${SMTP_SECURE:-false}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      SMTP_FROM: ${SMTP_FROM:-}
+      # Google sign-in (optional)
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+      # S3 compatible storage for uploads (optional): uploads are disabled while S3_ENDPOINT or S3_BUCKET is empty
+      S3_ENDPOINT: ${S3_ENDPOINT:-}
+      S3_BUCKET: ${S3_BUCKET:-}
+      S3_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:-}
+      S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:-}
+      S3_REGION: ${S3_REGION:-us-east-1}
+      S3_FORCE_PATH_STYLE: ${S3_FORCE_PATH_STYLE:-true}
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.kaneo-secure.rule=Host(`${TRAEFIK_HOST}`)"
+      - "traefik.http.routers.kaneo-secure.entrypoints=websecure"
+      - "traefik.http.routers.kaneo-secure.tls.certresolver=letsencrypt"
+      - "traefik.http.services.kaneo-secure.loadbalancer.server.port=5173"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    # No healthcheck on purpose: the image ships its own (http://127.0.0.1:5173/api/health)
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    restart: unless-stopped
+    networks:
+      - kaneo
+      - traefik
+
+  postgres:
+    image: postgres:16.16-alpine
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-kaneo}
+      POSTGRES_USER: ${POSTGRES_USER:-kaneo}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+    volumes:
+      - /var/docker/kaneo/volumes/postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+    networks:
+      - kaneo
+
+networks:
+  kaneo:
+    driver: bridge
+  traefik:
+    external: true
