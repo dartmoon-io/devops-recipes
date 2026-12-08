@@ -18,6 +18,7 @@ Before deploying any recipe, follow the prerequisites, the Docker Compose standa
 | --- | --- |
 | [docker-mailserver](docker-mailserver/) | Mail server (SMTP/IMAP) |
 | [harbor](harbor/) | Harbor container registry |
+| [kaneo](kaneo/) | Kaneo project management, with PostgreSQL |
 | [kutt](kutt/) | Kutt URL shortener |
 | [mattermost](mattermost/) | Mattermost team chat, Mostlymatter build (user limit raised to millions, no message-history limit) with Google SSO through the mattermost-oidc plugin and its mobile proxy |
 | [n8n](n8n/) | n8n workflow automation, with Postgres, Redis, a worker and an external task runner |
