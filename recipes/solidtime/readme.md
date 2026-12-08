@@ -8,7 +8,7 @@ sudo docker run -it --rm solidtime/solidtime:0.23.0 php artisan self-host:genera
 ```
 This command should be executed outside portainer. Copy `APP_KEY`, `PASSPORT_PRIVATE_KEY` and `PASSPORT_PUBLIC_KEY` inside the `.env` file. By default the PEM keys are printed on a single line, wrapped in double quotes with literal `\n` sequences: paste them as printed (quotes included) in the Portainer variable editor or `.env`; do not add real line breaks.
 
-Fill the rest of `.env`: `TRAEFIK_HOST`, `SUPER_ADMINS`, `DB_PASSWORD` (`openssl rand -hex 24`) and the `MAIL_*` settings. Everything else (app mode, database host, queue, logging, `APP_URL`) is fixed in the compose file (`x-solidtime-env`). `app`, `scheduler` and `queue` read the personal values from `stack.env`, which Portainer generates from the stack variables.
+Fill the rest of `.env`: `TRAEFIK_HOST`, `SUPER_ADMINS`, `APP_ENABLE_REGISTRATION` (see [Security](#security)), `DB_PASSWORD` (`openssl rand -hex 24`) and the `MAIL_*` settings. Everything else (app mode, database host, queue, logging, `APP_URL`) is fixed in the compose file (`x-solidtime-env`). `app`, `scheduler` and `queue` read the personal values from `stack.env`, which Portainer generates from the stack variables.
 
 2. Create storage directories
 
@@ -44,7 +44,15 @@ sudo chown -R 1000:1000 /var/docker/solidtime/volumes/storage
 
 ## Security
 - `TRUSTED_PROXIES` trusts any source. Only containers on the shared `traefik` network can reach the app, so the impact is limited (low), but do not publish the app ports.
-- Open registration is disabled by default: `APP_ENABLE_REGISTRATION` defaults to `off` (other values: `invite-only`, `on`; <https://docs.solidtime.io/self-hosting/configuration>). The compose does not set it. Create users from the super admin panel (`SUPER_ADMINS`) or by invitation. Do not set it to `on` on an internet-facing instance.
+- Registration is controlled by `APP_ENABLE_REGISTRATION` (<https://docs.solidtime.io/self-hosting/configuration>). The compose does not set it; add it to `.env` / the Portainer stack variables:
+  - `off` (default): every sign-up is rejected with "Registration is disabled.", **including people you invited** to an organization. Only accounts created by an admin can log in (see below). Invitations work only for users who already have an account.
+  - `invite-only` (recommended for teams): only an email address with an organization invitation can register; everyone else gets "Registration is only available to invited users.". The `/register` page is still shown, but sign-ups without an invitation are refused.
+  - `on`: anyone can register. Do not use it on an internet-facing instance.
+- Create the first (super admin) account from the command line, with the email listed in `SUPER_ADMINS`; the command prints a random password:
+
+```bash
+sudo docker exec -it <stack>-scheduler-1 php artisan admin:user:create "Firstname Lastname" "admin@yourdomain.ext" --verify-email
+```
 
 ## Upgrading the database image
 After any PostgreSQL minor or base-image change, follow [Upgrading database images](../README.md#upgrading-database-images).
