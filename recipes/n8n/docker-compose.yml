@@ -1,5 +1,5 @@
 x-shared: &shared
-  image: n8nio/n8n:3.4.4
+  image: n8nio/n8n:3.5.4
   environment: &shared-env
     DB_TYPE: postgresdb
     DB_POSTGRESDB_HOST: postgres
@@ -98,7 +98,7 @@ services:
       - n8n
 
   n8n-runner:
-    image: n8nio/runners:3.4.4
+    image: n8nio/runners:3.5.4
     environment:
       N8N_RUNNERS_TASK_BROKER_URI: http://n8n-worker:5679
       N8N_RUNNERS_AUTH_TOKEN: ${RUNNERS_AUTH_TOKEN:?RUNNERS_AUTH_TOKEN is required}
