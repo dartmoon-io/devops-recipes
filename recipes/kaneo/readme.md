@@ -28,17 +28,7 @@ TRUSTED_PROXIES=127.0.0.0/8,::1/128,172.18.0.0/16,173.245.48.0/20,103.21.244.0/2
 - Registration: `DISABLE_REGISTRATION=true` (no public sign-up, also via SSO; invited users can join; the instance setting in the admin UI is locked) and `DISABLE_GUEST_ACCESS=true` (no anonymous guest accounts). Remove them from the compose only for a public instance.
 - SMTP: enabled when `SMTP_HOST` and `SMTP_FROM` are set. With SMTP, sign-in defaults to emailed one-time codes (Kaneo default): add `DISABLE_EMAIL_OTP_SIGN_IN: "true"` to the compose to keep email + password. Without SMTP there are no password reset emails and invitations are shared as links. `SMTP_SECURE=false` with port 587 uses STARTTLS, which Kaneo requires by default (`SMTP_REQUIRE_TLS`); port 465 needs `SMTP_SECURE=true`. The admin console can send a test email.
 - Google: redirect URI `https://<TRAEFIK_HOST>/api/auth/callback/google`. With registration disabled, Google sign-in works for existing and invited users only.
-- Uploads (S3): without S3 Kaneo works, but users cannot attach files to tasks and comments. Browser uploads go straight to the bucket with signed URLs, so `S3_ENDPOINT` must be a public HTTPS endpoint (not a Docker hostname). Use a dedicated key limited to the bucket with GetObject/PutObject/DeleteObject, and keep the bucket private. Apply this CORS policy (replace the origin): save it as `cors.json` and apply it e.g. with `aws s3api put-bucket-cors --bucket <bucket> --cors-configuration file://cors.json`, as in the [Outline recipe](../outline/readme.md#s3-bucket).
-```json
-[
-  {
-    "AllowedHeaders": ["*"],
-    "AllowedMethods": ["GET", "PUT", "HEAD"],
-    "AllowedOrigins": ["https://kaneo.yourdomain.ext"],
-    "ExposeHeaders": ["ETag"]
-  }
-]
-```
+- Uploads (S3): without S3 Kaneo works, but users cannot attach files to tasks and comments. Browser uploads go straight to the bucket with signed URLs, so `S3_ENDPOINT` must be a public HTTPS endpoint (not a Docker hostname). Use a dedicated key limited to the bucket with GetObject/PutObject/DeleteObject, and keep the bucket private. Apply the CORS rules in [`cors.json`](cors.json) (replace the origin with `https://<TRAEFIK_HOST>`), e.g. with `aws s3api put-bucket-cors --bucket <bucket> --cors-configuration file://cors.json` and check them with `aws s3api get-bucket-cors --bucket <bucket>`, as in the [Outline recipe](../outline/readme.md#s3-bucket).
 The default upload limit is 10 MiB (`S3_MAX_IMAGE_UPLOAD_BYTES`, covers all attachments).
 - Not configured by this recipe (available upstream, see the environment variables reference): Redis (only for several Kaneo instances), other SSO providers (GitHub, Discord, custom OIDC), Turnstile, plugins, and `NOTIFICATION_SECRET_ENCRYPTION_KEY` (needed only to store personal notification tokens; if you add it, keep it stable and back it up with `AUTH_SECRET`).
 
@@ -52,7 +42,7 @@ The default upload limit is 10 MiB (`S3_MAX_IMAGE_UPLOAD_BYTES`, covers all atta
 
 ## Security
 - Only `kaneo` is on the shared `traefik` network; PostgreSQL stays on the private `kaneo` network, no ports are published and the API port 1337 is internal to the container.
-- The container runs as UID 1001 (non-root, image default) with `no-new-privileges` and all capabilities dropped. These two settings are derived from the image (non-root user, unprivileged port) and were not tested on a running stack: if Kaneo does not start, remove them and report it.
+- The container runs as UID 1001 (non-root, image default) with `no-new-privileges` and all capabilities dropped. These two settings are derived from the image (non-root user, unprivileged port) and were verified on a running 2.50.0 stack (healthy, migrations and uploads working): if a later version does not start, remove them and report it.
 - `TRUSTED_PROXIES`: Kaneo walks `X-Forwarded-For` from the right and stops at the first address it does not trust. Behind Cloudflare and Traefik the chain is `client, cloudflare-edge, traefik`, so loopback, the traefik subnet and the Cloudflare ranges are all needed to get the visitor IP (used for sign-in rate limits, session records and the audit log). Without them every visitor shares the Traefik address, and a rate limit triggered by one client blocks everyone. Trusting the whole `traefik` subnet means any container on that network could forge the header when calling Kaneo directly: low impact, only the stacks of this host are attached (same trade-off as Solidtime's `TRUSTED_PROXIES`). Kaneo upstream discourages broad shared ranges. If the `traefik` network is recreated its subnet may change: update the variable. Without a CDN, drop the Cloudflare ranges. Kaneo ignores `CF-Connecting-IP`.
 - `AUTH_SECRET` signs sessions: rotating it signs everyone out. `POSTGRES_PASSWORD` is applied only when the data directory is first initialised: changing it later in Portainer breaks the connection (change it in PostgreSQL first with `ALTER USER`).
 - The first account becomes the instance administrator: create it right after the first deploy.

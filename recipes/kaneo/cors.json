@@ -1,0 +1,8 @@
+{
+    "CORSRules": [{
+        "AllowedOrigins": ["https://kaneo.yourdomain.ext"],
+        "AllowedHeaders": ["*"],
+        "AllowedMethods": ["GET", "PUT", "HEAD"],
+        "ExposeHeaders": ["ETag"]
+    }]
+}
